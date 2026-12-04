@@ -250,7 +250,7 @@ def rebuild_source(src: str, stored: str | None = None, main_group=None, categor
     for g in pub:
         if not g.gnscript_source:
             g.gnscript_source = stored  # (update callback clears mtime: set it again below)
-        if category is not None:
+        if category is not None and not g.gnscript_category:  # keeps its first category
             g.gnscript_category = category
     for g in set(source_groups(src)) | set(pub) | ({main_group} if main_group else set()):
         g.gnscript_status = status

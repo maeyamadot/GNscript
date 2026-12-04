@@ -149,11 +149,22 @@ def _place(context, group, move=False, event=None):
     return node
 
 
+def _load_library(op, context, path):
+    cat, groups, errors = _live().load_library(path, relative=op.relative_path)
+    for src, msg in errors:
+        op.report({"WARNING"}, f"{os.path.basename(src)}: {msg.splitlines()[0]} {' '.join(msg.splitlines()[1:2])}")
+    if op.place and len(groups) == 1:
+        _place(context, groups[0])
+    op.report({"ERROR" if errors and not groups else "INFO"},
+              f"{cat}: {len(groups)} node(s)" + (f", {len(errors)} script(s) failed" if errors else ""))
+    return {"FINISHED"}
+
+
 class GNSCRIPT_OT_load_library(bpy.types.Operator, ImportHelper):
-    """Build the nodes of a gnscript .py, or of every .py in a folder, as node groups in a
-    GNScript Add-menu category (file or folder name). No modifier is changed"""
+    """Build the nodes of a gnscript .py as node groups in a GNScript Add-menu category
+    (the file name). No modifier is changed"""
     bl_idname = "gnscript.load_library"
-    bl_label = "Load Library"
+    bl_label = "Load Script as Node"
     bl_options = {"REGISTER", "UNDO"}
 
     filename_ext = ".py"
@@ -164,20 +175,39 @@ class GNSCRIPT_OT_load_library(bpy.types.Operator, ImportHelper):
                         description="When one node is loaded, add it to the tree in the node editor")
 
     def execute(self, context):
-        path = self.filepath
-        if not os.path.isfile(path):
-            path = os.path.dirname(path) if not os.path.isdir(path) else path  # folder: empty file name
-        if not os.path.isdir(path) and not os.path.isfile(path):
-            self.report({"ERROR"}, f"not found: {self.filepath}")
+        if not os.path.isfile(self.filepath):
+            self.report({"ERROR"}, f"not a file: {self.filepath}")
             return {"CANCELLED"}
-        cat, groups, errors = _live().load_library(path, relative=self.relative_path)
-        for src, msg in errors:
-            self.report({"WARNING"}, f"{os.path.basename(src)}: {msg.splitlines()[0]} {' '.join(msg.splitlines()[1:2])}")
-        if self.place and len(groups) == 1:
-            _place(context, groups[0])
-        self.report({"ERROR" if errors and not groups else "INFO"},
-                    f"{cat}: {len(groups)} node(s)" + (f", {len(errors)} script(s) failed" if errors else ""))
-        return {"FINISHED"}
+        return _load_library(self, context, self.filepath)
+
+
+class GNSCRIPT_OT_load_library_folder(bpy.types.Operator):
+    """Build the nodes of every gnscript .py in a folder (not _*.py) as node groups in a
+    GNScript Add-menu category (the folder name). No modifier is changed"""
+    bl_idname = "gnscript.load_library_folder"
+    bl_label = "Load Folder as Nodes"
+    bl_options = {"REGISTER", "UNDO"}
+
+    directory: StringProperty(subtype="DIR_PATH")
+    filter_folder: BoolProperty(default=True, options={"HIDDEN"})
+    relative_path: BoolProperty(name="Relative Path", default=True,
+                                description="Store the paths relative to the .blend file")
+    place: BoolProperty(name="Add to Tree", default=True,
+                        description="When one node is loaded, add it to the tree in the node editor")
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        path = os.path.normpath(self.directory)
+        if not os.path.isdir(path):
+            self.report({"ERROR"}, f"not a folder: {self.directory}")
+            return {"CANCELLED"}
+        if not _live().library_scripts(path):
+            self.report({"WARNING"}, f"no .py in {path}")
+            return {"CANCELLED"}
+        return _load_library(self, context, path)
 
 
 class GNSCRIPT_OT_add_node(bpy.types.Operator):
@@ -247,7 +277,8 @@ class GNSCRIPT_MT_add(bpy.types.Menu):
                 op.group = g.name
                 op.move = True
             layout.separator()
-        layout.operator("gnscript.load_library", text="Load Library...", icon="FILE_SCRIPT")
+        layout.operator("gnscript.load_library", text="Load Script as Node...", icon="FILE_SCRIPT")
+        layout.operator("gnscript.load_library_folder", text="Load Folder as Nodes...", icon="FILE_FOLDER")
 
 
 def _draw_add_menu(self, context):
@@ -264,11 +295,10 @@ class GNSCRIPT_PT_library(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return context.space_data.tree_type == "GeometryNodeTree"
+        return context.space_data.tree_type == "GeometryNodeTree" and bool(_live().categories())
 
     def draw(self, context):
         layout = self.layout
-        layout.operator("gnscript.load_library", icon="FILE_SCRIPT")
         for cat, groups in _live().categories().items():
             box = layout.box()
             row = box.row()
@@ -284,16 +314,19 @@ class GNSCRIPT_PT_library(bpy.types.Panel):
                 op.group = g.name
 
 
-def draw_group(layout, group, width: int = 0):
+def draw_group(layout, group, width: int = 0, modifier: bool = True):
+    """modifier=False (node editor): show the group's script, never load onto the modifier."""
     if group is None or not group.gnscript_source:
-        layout.operator("gnscript.load", icon="FILE_SCRIPT")
-        if group is not None:
-            layout.label(text="(replaces the active modifier's node group)", icon="INFO")
+        if modifier:
+            layout.operator("gnscript.load", icon="FILE_SCRIPT")
+            if group is not None:
+                layout.label(text="(replaces the active modifier's node group)", icon="INFO")
         return
 
     row = layout.row(align=True)
     row.prop(group, "gnscript_source", text="")
-    row.operator("gnscript.load", text="", icon="FILEBROWSER")  # load another script on the active modifier
+    if modifier:
+        row.operator("gnscript.load", text="", icon="FILEBROWSER")  # load another script on the active modifier
     row = layout.row(align=True)
     row.prop(group, "gnscript_auto", text="Auto Reload", toggle=True, icon="FILE_REFRESH")
     op = row.operator("gnscript.reload", text="", icon="PLAY")
@@ -352,7 +385,15 @@ class GNSCRIPT_PT_node_editor(bpy.types.Panel):
         return context.space_data.tree_type == "GeometryNodeTree"
 
     def draw(self, context):
-        draw_group(self.layout, context.space_data.edit_tree, context.region.width)
+        layout = self.layout
+        col = layout.column(align=True)
+        col.operator("gnscript.load_library", icon="FILE_SCRIPT")
+        col.operator("gnscript.load_library_folder", icon="FILE_FOLDER")
+        tree = context.space_data.edit_tree
+        if tree is not None and tree.gnscript_source:
+            layout.separator()
+            layout.label(text=f"This tree: {tree.name}", icon="NODETREE")
+            draw_group(layout, tree, context.region.width, modifier=False)
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +413,7 @@ def _source_changed(self, context):
 
 
 classes = (GNSCRIPT_OT_load, GNSCRIPT_OT_reload, GNSCRIPT_OT_open_source, GNSCRIPT_OT_detach,
-           GNSCRIPT_OT_load_library, GNSCRIPT_OT_add_node, GNSCRIPT_OT_reload_category,
+           GNSCRIPT_OT_load_library, GNSCRIPT_OT_load_library_folder, GNSCRIPT_OT_add_node, GNSCRIPT_OT_reload_category,
            GNSCRIPT_MT_add, GNSCRIPT_PT_modifier, GNSCRIPT_PT_node_editor, GNSCRIPT_PT_library)
 
 
