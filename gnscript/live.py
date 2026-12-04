@@ -252,6 +252,8 @@ def rebuild_source(src: str, stored: str | None = None, main_group=None, categor
             g.gnscript_source = stored  # (update callback clears mtime: set it again below)
         if category is not None and not g.gnscript_category:  # keeps its first category
             g.gnscript_category = category
+        if g.gnscript_category:
+            g.use_fake_user = True  # library nodes stay in the .blend even when unused
     for g in set(source_groups(src)) | set(pub) | ({main_group} if main_group else set()):
         g.gnscript_status = status
         g.gnscript_mtime = mtime

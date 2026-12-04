@@ -57,6 +57,7 @@ script.py (Python DSL) ──> IR (JSON) ──> 静的検証 ──> Blender �
 
 1 ファイルで複数ノードを公開するときは `nodes = [a, b]`。なければ `main`、それもなければ最後の Tree が公開される。
 それ以外の Tree は補助グループとして作られる。例: `examples/deform/`（`twist.py` は 1 ノード、`noise.py` は 2 ノード）。
+読み込んだノードはフェイクユーザー付きで、使っていなくても .blend に残る（不要なら Blender の Outliner などで外す）。
 フォルダに後から追加したファイルは、Load Folder as Nodes をやり直すと読み込まれる（既存のノードは作り直されるだけで重複しない）。
 
 ## License
