@@ -16,7 +16,6 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, ROOT)
 
 import bmesh  # noqa: E402
 import bpy  # noqa: E402
@@ -48,7 +47,8 @@ except Exception:
     sys.modules["gnscript_live"] = gnscript_live
     spec.loader.exec_module(gnscript_live)
     gnscript_live.register()
-from gnscript import live  # noqa: E402
+import importlib  # the add-on's own copy of gnscript (installed, or registered from the repo above)
+live = importlib.import_module((EXT if EXT in sys.modules else "gnscript_live") + ".gnscript.live")
 
 # --- a new scene: never touch the user's objects ------------------------------------------
 scene = bpy.data.scenes.new("GNScript Particles")

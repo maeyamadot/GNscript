@@ -28,9 +28,11 @@ import bpy
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG_DIR = Path(__file__).resolve().parent
+# This package's real name: "gnscript" (CLI, tools) or, inside the Blender extension,
+# e.g. "bl_ext.user_default.gnscript_live.gnscript".
+PKG = __package__
 # reload order: dependencies first
-_MODULES = ["gnscript.schema", "gnscript.ir", "gnscript.zones", "gnscript.dsl",
-            "gnscript.validate", "gnscript.blender_build", "gnscript"]
+_MODULES = [f"{PKG}.{m}" for m in ("schema", "ir", "zones", "dsl", "validate", "blender_build")] + [PKG]
 
 _lib_mtime = 0.0
 last_main_name: str | None = None  # main tree name of the last successful script run
@@ -54,10 +56,10 @@ def reload_library():
 
 def ensure_schema() -> Path:
     """Schema for the running Blender version; dumped on first use if missing."""
-    from gnscript.schema import schema_path_for
+    from .schema import schema_path_for
     p = schema_path_for(*bpy.app.version[:2])
     if not p.exists():
-        from gnscript.schema_dump import dump
+        from .schema_dump import dump
         p.parent.mkdir(parents=True, exist_ok=True)
         dump(str(p))
     return p
@@ -95,15 +97,38 @@ def check_script(path: str):
         raise NotAGnscriptScript("not a gnscript script: it does not import gnscript")
 
 
+class _GnscriptName:
+    """While a script runs, make `import gnscript` (and gnscript.<sub>) mean this package,
+    then put sys.modules back: the extension adds no top-level module for good."""
+
+    def __enter__(self):
+        pkg = sys.modules[PKG]
+        names = {"gnscript": pkg}
+        names.update({"gnscript." + n[len(PKG) + 1:]: m for n, m in list(sys.modules.items())
+                      if n.startswith(PKG + ".")})
+        self.saved = {n: sys.modules.get(n) for n in names}
+        if PKG != "gnscript":
+            sys.modules.update(names)
+        return pkg
+
+    def __exit__(self, *exc):
+        if PKG != "gnscript":
+            for n, m in self.saved.items():
+                if m is None:
+                    sys.modules.pop(n, None)
+                else:
+                    sys.modules[n] = m
+
+
 def run_script(path: str):
     """Execute a DSL script and return (Document, main tree name or None)."""
-    import gnscript
     check_script(path)
-    gnscript.reset()
     script_dir = os.path.dirname(path)
-    sys.path.insert(0, script_dir)
+    sys.path.insert(0, script_dir)  # helper modules next to the script (only while it runs)
     try:
-        ns = runpy.run_path(path, run_name="__main__")
+        with _GnscriptName() as gnscript:
+            gnscript.reset()
+            ns = runpy.run_path(path, run_name="__main__")
     finally:
         try:
             sys.path.remove(script_dir)
@@ -163,7 +188,7 @@ def rebuild_group(group) -> bool:
     if not doc.trees:
         group.gnscript_status = f"ERROR {stamp}\nscript created no Tree"
         return False
-    from gnscript.validate import validate
+    from .validate import validate
     issues = validate(doc)
     errors = [i for i in issues if i.level == "error"]
     if errors:
@@ -173,7 +198,7 @@ def rebuild_group(group) -> bool:
     main_name = main_name or doc.trees[-1].name
     global last_main_name
     last_main_name = main_name
-    from gnscript.blender_build import build
+    from .blender_build import build
     try:
         _, build_issues = build(doc, targets=_helper_targets(doc, main_name, group, src))
     except Exception:

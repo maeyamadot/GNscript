@@ -14,7 +14,7 @@ script.py (Python DSL) ──> IR (JSON) ──> 静的検証 ──> Blender �
 必要: Blender 5.1 以上。
 
 1. GitHub の Code > Download ZIP で zip をダウンロードする（展開しない）。
-2. Blender で Edit > Preferences > Get Extensions を開き、右上の ∨ > Install from Disk でその zip を選ぶ。
+2. Blender で Edit > Preferences > Get Extensions を開き、右上の ∨ > Install from Disk でその zip を選ぶ。ファイル選択画面の右側にある Repository は User Default にする（他のリポジトリを選ぶと、そのフォルダに入る）。
 3. Add-ons で "GNScript Live" が有効になっていることを確認する。
 4. オブジェクトを選び、Properties > Modifiers の GNScript > Load Script で `.py` を読み込む。例は zip 内の `examples/` にある（展開して使う）。
 

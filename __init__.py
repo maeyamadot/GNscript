@@ -3,11 +3,12 @@
 #
 # The repository itself is the extension: the GitHub zip can be installed with
 # Preferences > Get Extensions > Install from Disk (or `python tools/gn.py install`
-# links this folder for development). The gnscript package next to this file is put
-# on sys.path, so user scripts can `from gnscript import Tree`.
+# links this folder for development). The bundled gnscript package is imported
+# relatively (extension policy: no sys.path changes, no top-level modules); user
+# scripts still write `from gnscript import Tree`: gnscript.live provides that name
+# only while a script runs.
 import os
 import sys
-from pathlib import Path
 
 import bpy
 from bpy.props import BoolProperty, StringProperty
@@ -16,48 +17,9 @@ from bpy_extras.io_utils import ImportHelper
 POLL_INTERVAL = 0.5
 
 
-def _default_root() -> str:
-    """Folder holding the gnscript package: this extension's own folder (resolve()
-    follows a development junction), else a parent of it."""
-    here = Path(__file__).resolve().parent
-    for p in (here, *here.parents):
-        if (p / "gnscript" / "__init__.py").is_file():
-            return str(p)
-    return ""
-
-
-def _ensure_path(root: str):
-    if root and root not in sys.path and (Path(root) / "gnscript").is_dir():
-        sys.path.insert(0, root)
-
-
-_ensure_path(_default_root())
-
-
 def _live():
-    from gnscript import live
+    from .gnscript import live
     return live
-
-
-# ---------------------------------------------------------------------------
-# preferences
-# ---------------------------------------------------------------------------
-
-def _prefs_update(self, context):
-    _ensure_path(bpy.path.abspath(self.repo_root))
-
-
-class GNSCRIPT_AP_prefs(bpy.types.AddonPreferences):
-    bl_idname = __package__ or __name__
-
-    repo_root: StringProperty(name="GNscript repository", subtype="DIR_PATH",
-                              default=_default_root(), update=_prefs_update)
-
-    def draw(self, context):
-        self.layout.prop(self, "repo_root")
-        ok = (Path(bpy.path.abspath(self.repo_root)) / "gnscript").is_dir()
-        self.layout.label(text="gnscript package found" if ok else "gnscript package NOT found here",
-                          icon="CHECKMARK" if ok else "ERROR")
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +206,7 @@ def _source_changed(self, context):
     self.gnscript_mtime = ""  # force a rebuild on the next tick
 
 
-classes = (GNSCRIPT_AP_prefs, GNSCRIPT_OT_load, GNSCRIPT_OT_reload, GNSCRIPT_OT_open_source,
+classes = (GNSCRIPT_OT_load, GNSCRIPT_OT_reload, GNSCRIPT_OT_open_source,
            GNSCRIPT_OT_detach, GNSCRIPT_PT_modifier, GNSCRIPT_PT_node_editor)
 
 
@@ -259,11 +221,6 @@ def register():
     T.gnscript_owner = StringProperty(name="Owner", description="Script that generated this helper group")
     for c in classes:
         bpy.utils.register_class(c)
-    try:
-        prefs = bpy.context.preferences.addons[GNSCRIPT_AP_prefs.bl_idname].preferences
-        _ensure_path(bpy.path.abspath(prefs.repo_root))
-    except (KeyError, AttributeError):
-        pass
     if not bpy.app.timers.is_registered(_tick):
         bpy.app.timers.register(_tick, first_interval=POLL_INTERVAL, persistent=True)
 

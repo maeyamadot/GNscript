@@ -9,7 +9,6 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
 
 import bpy  # noqa: E402
 
@@ -37,7 +36,8 @@ else:
         print("[gnscript] registered from repo (run `python tools/gn.py install` to install)")
 
 if args.script:
-    from gnscript import live
+    import importlib  # the add-on's own copy of gnscript (installed, or registered from the repo above)
+    live = importlib.import_module((EXT if EXT in sys.modules else "gnscript_live") + ".gnscript.live")
     mesh = bpy.data.meshes.new("GNScript")
     obj = bpy.data.objects.new("GNScript", mesh)
     bpy.context.scene.collection.objects.link(obj)
