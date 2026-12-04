@@ -14,3 +14,4 @@ __pycache__/
 
 # personal scripts (not published)
 private/
+blender/.blender_ext/

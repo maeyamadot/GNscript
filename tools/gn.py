@@ -148,58 +148,21 @@ def extensions_dir(exe: str) -> Path:
     return Path(line[len("EXTDIR="):].strip())
 
 
-COPY_IGNORE = ("out", ".git", "__pycache__", "*.blend", "*.blend1", ".claude", "private")
-DEV_FILE = "_dev_repo.txt"
-
-# Development loader: a small extension that runs the add-on straight from the repository
-# (for drives that can't hold links, e.g. exFAT). No sys.path change, no top-level module:
-# the repository is loaded as the subpackage "<extension>.dev".
-LOADER = """# GNScript Live development loader, written by `python tools/gn.py install`.
-# Runs the add-on from the repository named in _dev_repo.txt, so edits there apply
-# (gnscript library and scripts: hot; the add-on UI itself: after a Blender restart).
-import importlib.util
-import os
-import sys
-
-_HERE = os.path.dirname(__file__)
-_NAME = __name__ + ".dev"
-
-
-def _repo():
-    with open(os.path.join(_HERE, "_dev_repo.txt"), encoding="utf-8") as f:
-        return f.read().strip()
-
-
-def register():
-    for n in [n for n in sys.modules if n == _NAME or n.startswith(_NAME + ".")]:
-        del sys.modules[n]  # fresh code from the repository on every enable
-    repo = _repo()
-    spec = importlib.util.spec_from_file_location(_NAME, os.path.join(repo, "__init__.py"),
-                                                  submodule_search_locations=[repo])
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[_NAME] = mod
-    spec.loader.exec_module(mod)
-    mod.register()
-
-
-def unregister():
-    mod = sys.modules.get(_NAME)
-    if mod is not None:
-        mod.unregister()
-"""
+COPY_IGNORE = ("out", ".git", "__pycache__", "*.blend", "*.blend1", ".claude", "private", "blender")
+DEV_REPO = ROOT / "blender"  # local extension repository holding blender/gnscript_live (a loader)
 
 
 def cmd_install(a):
     """Install this repository (it is the extension) into the Blender's
-    extensions/user_default, for development, so that edits in the repository apply:
-    a junction (symlink), or where the file system can't link (e.g. exFAT) a small loader
-    extension that runs the add-on from the repository. --copy: a plain copy instead.
-    Users can instead install the GitHub zip with Install from Disk.
+    extensions/user_default: a junction (symlink) so edits apply, or --copy.
+    Where links are impossible (e.g. exFAT), add the folder `blender` of this repository
+    as a local repository in Preferences instead (see README). Users can instead install
+    the GitHub zip with Install from Disk.
     """
     import shutil
     link = extensions_dir(a.blender or blender_exe()) / EXT_ID
     ours = ((link / "gnscript" / "__init__.py").is_file()   # a copy (install --copy, or a zip install)
-            or (link / DEV_FILE).is_file()                   # a loader
+            or (link / "_dev_repo.txt").is_file()            # a loader of an older install
             or (link / "_repo_root.txt").is_file())          # an older install
 
     if a.uninstall:
@@ -225,28 +188,27 @@ def cmd_install(a):
         print(f"{link} exists and is not a GNscript install; move it away first")
         return 1
     if link.exists():
-        shutil.rmtree(link)  # our previous copy / loader: replaced below
+        shutil.rmtree(link)  # our previous copy / loader
 
     if a.copy:
         shutil.copytree(ROOT, link, ignore=shutil.ignore_patterns(*COPY_IGNORE))
         print(f"installed (copy): {link}\nre-run install after editing")
-    else:
-        try:
-            if sys.platform == "win32":
-                import _winapi
-                _winapi.CreateJunction(str(ROOT), str(link))
-            else:
-                os.symlink(ROOT, link, target_is_directory=True)
-            print(f"installed (link): {link} -> {ROOT}")
-        except OSError as e:
-            if link.is_dir() and not any(link.iterdir()):
-                link.rmdir()  # CreateJunction leaves an empty folder behind when it fails
-            link.mkdir()
-            shutil.copy2(ROOT / "blender_manifest.toml", link / "blender_manifest.toml")
-            (link / "__init__.py").write_text(LOADER, encoding="utf-8")
-            (link / DEV_FILE).write_text(str(ROOT), encoding="utf-8")
-            print(f"cannot link here (WinError {getattr(e, 'winerror', '?')}, e.g. exFAT): "
-                  f"installed a loader that runs the add-on from {ROOT}")
+        return 0
+    try:
+        if sys.platform == "win32":
+            import _winapi
+            _winapi.CreateJunction(str(ROOT), str(link))
+        else:
+            os.symlink(ROOT, link, target_is_directory=True)
+    except OSError as e:
+        if link.is_dir() and not any(link.iterdir()):
+            link.rmdir()  # CreateJunction leaves an empty folder behind when it fails
+        print(f"cannot link here (WinError {getattr(e, 'winerror', '?')}, e.g. exFAT). Instead, in Blender:\n"
+              f"  Preferences > Get Extensions > Repositories > + > Add Local Repository\n"
+              f"  Directory: {DEV_REPO}\n"
+              f'  then enable "GNScript Live"   (or: install --copy)')
+        return 1
+    print(f"installed (link): {link} -> {ROOT}")
     print('enable "GNScript Live" in Preferences > Add-ons (restart Blender if it was running)')
     return 0
 
@@ -291,7 +253,7 @@ def main():
     ins = sub.add_parser("install")
     ins.add_argument("--blender", help="blender.exe whose extensions folder to use (default: GN_BLENDER)")
     ins.add_argument("--uninstall", action="store_true")
-    ins.add_argument("--copy", action="store_true", help="copy the files instead of linking / loading from the repo")
+    ins.add_argument("--copy", action="store_true", help="copy the files instead of linking")
     s = sub.add_parser("dump-schema")
     s.add_argument("-o", "--output")
     a = ap.parse_args()

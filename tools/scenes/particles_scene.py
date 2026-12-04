@@ -34,22 +34,27 @@ ap.add_argument("--lens", type=float, default=35.0, help="camera focal length (z
 ap.add_argument("--set", action="append", default=[], help="modifier input, e.g. --set \"Particle Collisions=0\"")
 args = ap.parse_args(argv)
 
-# GNScript Live: installed extension if available, else straight from the repo
-EXT = "bl_ext.user_default.gnscript_live"
-try:
-    if EXT not in bpy.context.preferences.addons:
-        bpy.ops.preferences.addon_enable(module=EXT)
-except Exception:
-    import importlib.util  # not installed: register straight from the repo (it is the extension)
-    spec = importlib.util.spec_from_file_location("gnscript_live", os.path.join(ROOT, "__init__.py"),
-                                                  submodule_search_locations=[ROOT])
-    gnscript_live = importlib.util.module_from_spec(spec)
-    sys.modules["gnscript_live"] = gnscript_live
-    spec.loader.exec_module(gnscript_live)
-    gnscript_live.register()
-import importlib  # the add-on's own copy of gnscript (installed, or registered from the repo above)
-live = importlib.import_module(
-    next(m for m in (EXT + ".dev", EXT, "gnscript_live") if m in sys.modules) + ".gnscript.live")
+def _gnscript_live():
+    """The add-on's own gnscript.live: GNScript Live enabled from any extension repository
+    (zip install, link, or this repository's `blender` folder), else registered from the repo."""
+    import importlib
+    import importlib.util
+    mod = next((a.module for a in bpy.context.preferences.addons if a.module.endswith(".gnscript_live")), None)
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("gnscript_live", os.path.join(ROOT, "__init__.py"),
+                                                      submodule_search_locations=[ROOT])
+        m = importlib.util.module_from_spec(spec)
+        sys.modules["gnscript_live"] = m
+        spec.loader.exec_module(m)
+        m.register()
+        mod = "gnscript_live"
+        print("[gnscript] registered from repo (not enabled in Preferences)")
+    else:
+        print("[gnscript] using", mod)
+    return importlib.import_module(next(m for m in (mod + ".dev", mod) if m in sys.modules) + ".gnscript.live")
+
+
+live = _gnscript_live()
 
 # --- a new scene: never touch the user's objects ------------------------------------------
 scene = bpy.data.scenes.new("GNScript Particles")

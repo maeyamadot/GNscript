@@ -81,7 +81,7 @@ MIT
 | `tools/run_in_blender.py` | Blender 内でビルド、評価、レンダリング | 要 |
 | `gnscript/live.py` | ホットリロードの中核（スクリプト実行、作り直し、変更監視） | 要 |
 | `gnscript/schema_dump.py` | スキーマ書き出し（`tools/dump_schema.py` から利用） | 要 |
-| `__init__.py`、`blender_manifest.toml` | Blender 5.x の拡張機能（リポジトリ全体が拡張機能）。モディファイアのパネル、オペレーター、監視タイマー | 要 |
+| `__init__.py`、`blender_manifest.toml` | Blender 5.x の拡張機能（リポジトリ全体が拡張機能。`blender/gnscript_live` は開発用ローダー）。モディファイアのパネル、オペレーター、監視タイマー | 要 |
 | `tools/live_start.py` | `gn.py live` の起動スクリプト | 要 |
 | `tools/gn.py` | CLI | 不要（build、live は Blender を起動） |
 
@@ -222,20 +222,26 @@ python tools/gn.py live examples/wavy_grid.py      # Blender を起動し、新�
 python tools/gn.py live --blend my_scene.blend     # 既存の .blend を開く（アドオンだけ有効化）
 ```
 
-### 開発用のインストール
+### 開発用のインストール（リポジトリを直接使う）
 
-リポジトリのルートがそのまま拡張機能（`blender_manifest.toml`、`__init__.py`）です。読み込み時のモジュール名は `bl_ext.user_default.gnscript_live` です。
+リポジトリを編集すればそのまま反映される形で入れる（gnscript ライブラリとスクリプトは即時、アドオンの UI は Blender 再起動後）。
+
+1. Preferences > Get Extensions > Repositories の「+」> Add Local Repository
+2. Directory にこのリポジトリの `blender` フォルダ（`<clone 先>/blender`）を指定
+3. Add-ons で「GNScript Live」を有効化
+
+`blender/gnscript_live` はリポジトリのルートを読み込むだけのローダー（`blender_manifest.toml` はルートと同じ内容に保つ）。
+ZIP で入れた GNScript Live があれば先に削除する（同じ id が 2 つあると衝突する）。
+
+リンクを作れるドライブなら CLI でも入れられる（exFAT は不可）:
 
 ```powershell
-python tools/gn.py install              # GN_BLENDER（未設定なら PATH 上の blender）に、このリポジトリを使う形で入れる
-python tools/gn.py install --uninstall
+python tools/gn.py install              # user_default にジャンクション / シンボリックリンク
 python tools/gn.py install --copy       # 単なるコピー（編集後は入れ直し）
+python tools/gn.py install --uninstall
 ```
 
-- どちらの方式でもリポジトリの編集がそのまま反映されます（gnscript ライブラリとスクリプトは即時、アドオンの UI は Blender 再起動後）。
-  - 通常はリンク（Windows はジャンクション）を作る。
-  - exFAT などリンクを作れないドライブでは、リポジトリから読み込む小さなローダー拡張機能を入れる（`_dev_repo.txt` にリポジトリの場所を記録）。
-- `gn.py live` は、インストール済みの拡張機能があればそれを使い、なければリポジトリから直接登録します。
+- `gn.py live` は、有効な GNScript Live（どのリポジトリでも）があればそれを使い、なければリポジトリから直接登録します。
 
 - **Properties > Modifiers > GNScript**: Load Script で `.py` を選ぶと、アクティブな Geometry Nodes モディファイア（なければ追加）にノードグループが入ります。同じパネルに Auto Reload、Reload、Open Source（外部エディタで開く）、Detach（ソースとの紐付けを解除して通常のグループに戻す）と、状態・エラーの表示があります。
 - **Node Editor > Sidebar > GNScript**: スクリプトをノードとして読み込む（下記）。編集中のツリーがスクリプト製なら、その状態表示と Reload などもここに出ます。

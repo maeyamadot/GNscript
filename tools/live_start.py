@@ -12,33 +12,34 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 import bpy  # noqa: E402
 
-EXT = "bl_ext.user_default.gnscript_live"
+def _gnscript_live():
+    """The add-on's own gnscript.live: GNScript Live enabled from any extension repository
+    (zip install, link, or this repository's `blender` folder), else registered from the repo."""
+    import importlib
+    import importlib.util
+    mod = next((a.module for a in bpy.context.preferences.addons if a.module.endswith(".gnscript_live")), None)
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("gnscript_live", os.path.join(ROOT, "__init__.py"),
+                                                      submodule_search_locations=[ROOT])
+        m = importlib.util.module_from_spec(spec)
+        sys.modules["gnscript_live"] = m
+        spec.loader.exec_module(m)
+        m.register()
+        mod = "gnscript_live"
+        print("[gnscript] registered from repo (not enabled in Preferences)")
+    else:
+        print("[gnscript] using", mod)
+    return importlib.import_module(next(m for m in (mod + ".dev", mod) if m in sys.modules) + ".gnscript.live")
+
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 ap = argparse.ArgumentParser()
 ap.add_argument("--script")
 args = ap.parse_args(argv)
 
-if EXT in bpy.context.preferences.addons:
-    print("[gnscript] using installed extension", EXT)
-else:
-    try:
-        bpy.ops.preferences.addon_enable(module=EXT)  # installed but disabled: enable for this session
-        print("[gnscript] enabled", EXT)
-    except Exception:
-        import importlib.util  # not installed: register straight from the repo (it is the extension)
-        spec = importlib.util.spec_from_file_location("gnscript_live", os.path.join(ROOT, "__init__.py"),
-                                                      submodule_search_locations=[ROOT])
-        gnscript_live = importlib.util.module_from_spec(spec)
-        sys.modules["gnscript_live"] = gnscript_live
-        spec.loader.exec_module(gnscript_live)
-        gnscript_live.register()
-        print("[gnscript] registered from repo (run `python tools/gn.py install` to install)")
+live = _gnscript_live()
 
 if args.script:
-    import importlib  # the add-on's own copy of gnscript (installed, or registered from the repo above)
-    live = importlib.import_module(
-        next(m for m in (EXT + ".dev", EXT, "gnscript_live") if m in sys.modules) + ".gnscript.live")
     mesh = bpy.data.meshes.new("GNScript")
     obj = bpy.data.objects.new("GNScript", mesh)
     bpy.context.scene.collection.objects.link(obj)

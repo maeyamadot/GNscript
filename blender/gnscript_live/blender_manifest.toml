@@ -1,0 +1,16 @@
+# Development entry (see README): same extension as ../../blender_manifest.toml - keep them in sync.
+schema_version = "1.0.0"
+
+id = "gnscript_live"
+version = "0.1.0"
+name = "GNScript Live"
+tagline = "Build geometry node groups from Python scripts with hot reload"
+maintainer = "GNscript contributors"
+type = "add-on"
+
+blender_version_min = "5.1.0"
+
+license = ["SPDX:MIT"]
+
+[permissions]
+files = "Reads gnscript .py files and rebuilds node groups on change"
