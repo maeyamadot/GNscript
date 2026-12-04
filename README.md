@@ -11,21 +11,16 @@ script.py (Python DSL) ──> IR (JSON) ──> 静的検証 ──> Blender �
 
 ## セットアップ
 
-必要: Blender 5.1 以上、Python 3.10 以上（CLI 用。依存パッケージなし）。
+必要: Blender 5.1 以上。
 
-```sh
-git clone <this repo> && cd GNscript
-# Blender の実行ファイルを指定（PATH に blender があれば不要）
-export GN_BLENDER=/path/to/blender            # PowerShell: $env:GN_BLENDER = "C:\path\to\blender.exe"
-python tools/gn.py install                    # 拡張機能を Blender に登録
-python tools/gn.py compile examples/wavy_grid.py              # Blender なしで検証できるか確認
-python tools/gn.py build examples/wavy_grid.py --render out/wavy.png   # Blender でビルドできるか確認
-```
+1. GitHub の Code > Download ZIP で zip をダウンロードする（展開しない）。
+2. Blender で Edit > Preferences > Get Extensions を開き、右上の ∨ > Install from Disk でその zip を選ぶ。
+3. Add-ons で "GNScript Live" が有効になっていることを確認する。
+4. オブジェクトを選び、Properties > Modifiers の GNScript > Load Script で `.py` を読み込む。例は zip 内の `examples/` にある（展開して使う）。
 
-Blender の Preferences > Add-ons で "GNScript Live" を有効にし、Geometry Nodes モディファイアのパネルにある GNScript > Load Script で `examples/*.py` を読み込む。
-
-- Blender 5.1 / 5.2 以外では、アドオンが初回に `schema/gn_schema_<版>.json` を自動で作る（`python tools/gn.py dump-schema -o schema/gn_schema_<版>.json` でも可）。
-- スクリプトの書き方は「DSL の書き方」と `examples/` を参照。
+- Blender 5.1 / 5.2 以外では、初回にノード情報（`schema/gn_schema_<版>.json`）を自動で作る。
+- スクリプトの書き方は「使い方」「DSL の書き方」と `examples/` を参照。
+- 開発者向けの CLI（Python 3.10 以上、依存パッケージなし）は「CLI」を参照。
 
 ## 使い方（人が書くとき）
 
@@ -68,7 +63,7 @@ MIT
 | `tools/run_in_blender.py` | Blender 内でビルド、評価、レンダリング | 要 |
 | `gnscript/live.py` | ホットリロードの中核（スクリプト実行、作り直し、変更監視） | 要 |
 | `gnscript/schema_dump.py` | スキーマ書き出し（`tools/dump_schema.py` から利用） | 要 |
-| `blender/gnscript_live` | Blender 5.x の拡張機能（`blender_manifest.toml`）。モディファイアのパネル、オペレーター、監視タイマー | 要 |
+| `__init__.py`、`blender_manifest.toml` | Blender 5.x の拡張機能（リポジトリ全体が拡張機能）。モディファイアのパネル、オペレーター、監視タイマー | 要 |
 | `tools/live_start.py` | `gn.py live` の起動スクリプト | 要 |
 | `tools/gn.py` | CLI | 不要（build、live は Blender を起動） |
 
@@ -195,21 +190,16 @@ python tools/gn.py live examples/wavy_grid.py      # Blender を起動し、新�
 python tools/gn.py live --blend my_scene.blend     # 既存の .blend を開く（アドオンだけ有効化）
 ```
 
-### Blender へのインストール（拡張機能形式）
+### 開発用のインストール
 
-`blender/gnscript_live/` は `blender_manifest.toml` を持つ Blender の拡張機能です。`extensions/user_default` に置くと、`bl_ext.user_default.gnscript_live` として読み込まれます。
+リポジトリのルートがそのまま拡張機能（`blender_manifest.toml`、`__init__.py`）です。読み込み時のモジュール名は `bl_ext.user_default.gnscript_live` です。
 
 ```powershell
-python tools/gn.py install                  # GN_BLENDER（未設定なら PATH 上の blender）の user_default に入れる
-python tools/gn.py install --blender "C:\Program Files\Blender Foundation\Blender 5.1\blender.exe"
+python tools/gn.py install              # GN_BLENDER（未設定なら PATH 上の blender）にリンクを張る
 python tools/gn.py install --uninstall
 ```
 
-その後、Preferences > Add-ons で "GNScript Live" を有効化します。
-
-- インストール先: ポータブル版（`blender.exe` の隣に `portable` フォルダがある）は `<Blender>\portable\extensions\user_default`、そうでなければ `%APPDATA%\Blender Foundation\Blender\<ver>\extensions\user_default`。
-- NTFS ならジャンクションを張ります（リポジトリの変更がそのまま反映される）。exFAT のようにリンクを作れないドライブではコピーし、`_repo_root.txt` にリポジトリの場所を書きます。コピーの場合、`blender/gnscript_live` を編集したら `install` をやり直してください。gnscript ライブラリとスクリプトは常にリポジトリから読むので、ホットリロードはどちらの方式でも効きます。
-- マニフェストの確認と zip の作成: `blender --command extension validate blender/gnscript_live`、`blender --command extension build --source-dir blender/gnscript_live`（zip にはライブラリが入らないので、今のところリポジトリが必要です）。
+- リンク（Windows はジャンクション）なので、編集がそのまま反映されます。exFAT などリンクを作れないドライブではコピーになるので、編集後に `install` をやり直してください。
 - `gn.py live` は、インストール済みの拡張機能があればそれを使い、なければリポジトリから直接登録します。
 
 - **Properties > Modifiers > GNScript**: Load Script で `.py` を選ぶと、アクティブな Geometry Nodes モディファイア（なければ追加）にノードグループが入ります。同じパネルに Auto Reload、Reload、Open Source（外部エディタで開く）、Detach（ソースとの紐付けを解除して通常のグループに戻す）と、状態・エラーの表示があります。

@@ -27,8 +27,12 @@ else:
         bpy.ops.preferences.addon_enable(module=EXT)  # installed but disabled: enable for this session
         print("[gnscript] enabled", EXT)
     except Exception:
-        sys.path.insert(0, os.path.join(ROOT, "blender"))
-        import gnscript_live  # not installed: register straight from the repo
+        import importlib.util  # not installed: register straight from the repo (it is the extension)
+        spec = importlib.util.spec_from_file_location("gnscript_live", os.path.join(ROOT, "__init__.py"),
+                                                      submodule_search_locations=[ROOT])
+        gnscript_live = importlib.util.module_from_spec(spec)
+        sys.modules["gnscript_live"] = gnscript_live
+        spec.loader.exec_module(gnscript_live)
         gnscript_live.register()
         print("[gnscript] registered from repo (run `python tools/gn.py install` to install)")
 

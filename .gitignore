@@ -7,9 +7,6 @@ out/
 __pycache__/
 *.pyc
 
-# written by `gn.py install` when it copies the add-on (holds a local path)
-_repo_root.txt
-
 # local tool settings
 .claude/
 .vscode/

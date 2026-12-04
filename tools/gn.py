@@ -6,7 +6,7 @@
   python tools/gn.py compile script.py [-o ir.json]   # run DSL + static check (no Blender)
   python tools/gn.py build script.py|ir.json [--render out.png] [--blend out.blend] [--json]
   python tools/gn.py live [script.py] [--blend f]      # Blender GUI with hot reload
-  python tools/gn.py install [--uninstall]             # junction the add-on into Blender's extensions
+  python tools/gn.py install [--uninstall]             # link this repo into Blender's extensions (development)
   python tools/gn.py dump-schema                       # re-dump schema from Blender
 
 Blender: env GN_BLENDER, else "blender" on PATH. Schema: env GN_SCHEMA.
@@ -148,29 +148,27 @@ def extensions_dir(exe: str) -> Path:
     return Path(line[len("EXTDIR="):].strip())
 
 
-REPO_MARKER = "_repo_root.txt"  # written into copy installs: where the gnscript repository is
+COPY_IGNORE = ("out", ".git", "__pycache__", "*.blend", "*.blend1", ".claude")
 
 
 def cmd_install(a):
-    """Put blender/gnscript_live into the Blender's extensions/user_default.
-
-    Junction when the file system allows it (NTFS); otherwise (e.g. exFAT) a copy plus
-    _repo_root.txt pointing back here. The gnscript library and user scripts are always
-    read from this repository, so hot reload works either way; after editing the add-on
-    itself, re-run install when it is a copy.
+    """Install this repository (it is the extension) into the Blender's
+    extensions/user_default, for development: a junction (symlink) so edits apply at
+    once, or a copy where the file system can't link (e.g. exFAT; re-run after edits).
+    Users can instead install the GitHub zip with Install from Disk.
     """
     import shutil
-    target = ROOT / "blender" / EXT_ID
     link = extensions_dir(a.blender or blender_exe()) / EXT_ID
-    is_copy = link.is_dir() and not _is_link(link) and (link / REPO_MARKER).is_file()
+    ours = ((link / "gnscript" / "__init__.py").is_file()   # a copy made by install (or a zip install)
+            or (link / "_repo_root.txt").is_file())          # a copy made by an older install
 
     if a.uninstall:
         if _is_link(link):
-            os.rmdir(link)  # removes the junction only
-        elif is_copy:
+            os.rmdir(link) if sys.platform == "win32" else link.unlink()  # the link only
+        elif ours:
             shutil.rmtree(link)
         elif link.exists():
-            print(f"{link} was not installed by gn.py; not removing")
+            print(f"{link} is not a GNscript install; not removing")
             return 1
         print(f"removed {link}")
         return 0
@@ -179,22 +177,22 @@ def cmd_install(a):
     if link.is_dir() and not _is_link(link) and not any(link.iterdir()):
         link.rmdir()  # empty leftover of a failed junction attempt
     if _is_link(link):
-        if link.resolve() == target.resolve():
-            print(f"already installed (junction): {link} -> {target}")
+        if link.resolve() == ROOT.resolve():
+            print(f"already installed (link): {link} -> {ROOT}")
             return 0
-        os.rmdir(link)  # stale junction: remove the link only
-    elif link.exists() and not is_copy:
-        print(f"{link} exists and was not installed by gn.py; move it away first")
+        os.rmdir(link) if sys.platform == "win32" else link.unlink()  # stale link
+    elif link.exists() and not ours:
+        print(f"{link} exists and is not a GNscript install; move it away first")
         return 1
 
-    if not is_copy:
+    if not ours:
         try:
             if sys.platform == "win32":
                 import _winapi
-                _winapi.CreateJunction(str(target), str(link))
+                _winapi.CreateJunction(str(ROOT), str(link))
             else:
-                os.symlink(target, link, target_is_directory=True)
-            print(f"installed (junction): {link} -> {target}")
+                os.symlink(ROOT, link, target_is_directory=True)
+            print(f"installed (link): {link} -> {ROOT}")
             print('enable "GNScript Live" in Preferences > Add-ons')
             return 0
         except OSError as e:
@@ -202,10 +200,9 @@ def cmd_install(a):
             if link.is_dir() and not any(link.iterdir()):
                 link.rmdir()  # CreateJunction leaves an empty folder behind when it fails
 
-    shutil.copytree(target, link, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
-    (link / REPO_MARKER).write_text(str(ROOT), encoding="utf-8")
-    print(f"installed (copy): {link}  [repo: {ROOT}]")
-    print("re-run `python tools/gn.py install` after editing blender/gnscript_live")
+    shutil.copytree(ROOT, link, dirs_exist_ok=True, ignore=shutil.ignore_patterns(*COPY_IGNORE))
+    print(f"installed (copy): {link}")
+    print("re-run `python tools/gn.py install` after editing the add-on or the gnscript package")
     print('enable "GNScript Live" in Preferences > Add-ons')
     return 0
 

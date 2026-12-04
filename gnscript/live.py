@@ -1,7 +1,7 @@
 """Live / hot-reload core. Runs inside Blender, no UI (the add-on draws the UI).
 
 A node group remembers its source script (custom RNA properties registered by
-the add-on, see blender/gnscript_live):
+the add-on, see __init__.py at the repository root):
 
     group.gnscript_source   path of the .py (may be //relative to the .blend)
     group.gnscript_auto     rebuild automatically when the file changes

@@ -1,10 +1,10 @@
 # GNScript Live: drive a Geometry Nodes modifier from a gnscript .py file, with hot reload.
 # Blender extension (blender_manifest.toml), loaded as bl_ext.user_default.gnscript_live.
 #
-# Install: `python tools/gn.py install` junctions this folder into the Blender's
-# extensions/user_default, then enable "GNScript Live" in Preferences > Add-ons.
-# The gnscript library (and user scripts' `from gnscript import Tree`) is found
-# through the junction: the repository root is put on sys.path.
+# The repository itself is the extension: the GitHub zip can be installed with
+# Preferences > Get Extensions > Install from Disk (or `python tools/gn.py install`
+# links this folder for development). The gnscript package next to this file is put
+# on sys.path, so user scripts can `from gnscript import Tree`.
 import os
 import sys
 from pathlib import Path
@@ -17,15 +17,10 @@ POLL_INTERVAL = 0.5
 
 
 def _default_root() -> str:
-    """The gnscript repository: written by `gn.py install` for copy installs, else found
-    above this file (<repo>/blender/gnscript_live/__init__.py; resolve() follows a junction)."""
+    """Folder holding the gnscript package: this extension's own folder (resolve()
+    follows a development junction), else a parent of it."""
     here = Path(__file__).resolve().parent
-    marker = here / "_repo_root.txt"
-    if marker.is_file():
-        p = Path(marker.read_text(encoding="utf-8").strip())
-        if (p / "gnscript" / "__init__.py").is_file():
-            return str(p)
-    for p in here.parents:
+    for p in (here, *here.parents):
         if (p / "gnscript" / "__init__.py").is_file():
             return str(p)
     return ""

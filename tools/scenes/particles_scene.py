@@ -41,8 +41,12 @@ try:
     if EXT not in bpy.context.preferences.addons:
         bpy.ops.preferences.addon_enable(module=EXT)
 except Exception:
-    sys.path.insert(0, os.path.join(ROOT, "blender"))
-    import gnscript_live
+    import importlib.util  # not installed: register straight from the repo (it is the extension)
+    spec = importlib.util.spec_from_file_location("gnscript_live", os.path.join(ROOT, "__init__.py"),
+                                                  submodule_search_locations=[ROOT])
+    gnscript_live = importlib.util.module_from_spec(spec)
+    sys.modules["gnscript_live"] = gnscript_live
+    spec.loader.exec_module(gnscript_live)
     gnscript_live.register()
 from gnscript import live  # noqa: E402
 
