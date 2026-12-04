@@ -1,0 +1,16 @@
+# build / test output (renders, .blend files, IR dumps)
+out/
+*.blend
+*.blend1
+
+# Python
+__pycache__/
+*.pyc
+
+# written by `gn.py install` when it copies the add-on (holds a local path)
+_repo_root.txt
+
+# local tool settings
+.claude/
+.vscode/
+.idea/
