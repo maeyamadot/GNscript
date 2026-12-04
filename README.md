@@ -27,6 +27,28 @@ Blender の Preferences > Add-ons で "GNScript Live" を有効にし、Geometry
 - Blender 5.1 / 5.2 以外では、アドオンが初回に `schema/gn_schema_<版>.json` を自動で作る（`python tools/gn.py dump-schema -o schema/gn_schema_<版>.json` でも可）。
 - スクリプトの書き方は「DSL の書き方」と `examples/` を参照。
 
+## 使い方（人が書くとき）
+
+1. `.py` を作る（`examples/` をコピーしてもよい）。最小の例:
+   ```python
+   from gnscript import Tree
+   g = Tree("MyNodes")
+   h = g.input("Height", "FLOAT", default=1.0)
+   g.output("Geometry", g.cube(size=g.combine_xyz(1.0, 1.0, h)).mesh)
+   ```
+2. Blender でオブジェクトを選び、Properties > Modifiers の GNScript > Load Script で読み込む。
+3. エディタで保存するたびにノードが作り直される（Auto Reload）。
+   - `g.input` で作った入力はモディファイアに表示され、作り直しても値は保持される。
+   - エラーはパネルに表示され、ノードは直前の状態のまま残る。
+
+覚えておくこと:
+- **Python はノードを組むだけで、計算はしない。** 変数に入るのはソケットへの参照で、値ではない。
+  - 実行時の値による分岐は `g.switch(cond, a, b)`、繰り返しは `with g.repeat(...)` で書く。`if` / `for` は使えない。
+  - `for` はノードを並べる（グラフの形を決める）ためには使える。
+- ノード名やソケット名は `python tools/gn.py doc --search <語>`、`python tools/gn.py doc <ノード>` で調べる。
+- スクリプト内で `bpy` は使えない（読み込み時に拒否される）。
+- 生成されたノードを手で編集しても、次の再読み込みで上書きされる。手で編集したいときは Detach で切り離す。
+
 ## License
 
 MIT
