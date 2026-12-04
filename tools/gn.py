@@ -148,7 +148,7 @@ def extensions_dir(exe: str) -> Path:
     return Path(line[len("EXTDIR="):].strip())
 
 
-COPY_IGNORE = ("out", ".git", "__pycache__", "*.blend", "*.blend1", ".claude")
+COPY_IGNORE = ("out", ".git", "__pycache__", "*.blend", "*.blend1", ".claude", "private")
 
 
 def cmd_install(a):

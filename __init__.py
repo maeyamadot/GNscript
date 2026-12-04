@@ -115,9 +115,174 @@ class GNSCRIPT_OT_detach(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _edit_tree(context):
+    space = context.space_data
+    if space and space.type == "NODE_EDITOR" and space.edit_tree and space.edit_tree.bl_idname == "GeometryNodeTree":
+        return space.edit_tree
+    return None
+
+
+def _uses(group, target) -> bool:
+    """Does `group` contain `target` (directly or nested)?"""
+    if group == target:
+        return True
+    return any(n.type == "GROUP" and n.node_tree and _uses(n.node_tree, target) for n in group.nodes)
+
+
+def _place(context, group, move=False, event=None):
+    """Add a group node for `group` to the node editor's tree; None if not possible."""
+    tree = _edit_tree(context)
+    if tree is None or _uses(group, tree):
+        return None
+    space = context.space_data
+    if event is not None and context.region and context.region.type == "WINDOW":
+        space.cursor_location_from_region(event.mouse_region_x, event.mouse_region_y)
+    for n in tree.nodes:
+        n.select = False
+    node = tree.nodes.new("GeometryNodeGroup")
+    node.node_tree = group
+    node.location = space.cursor_location
+    node.select = True
+    tree.nodes.active = node
+    if move:
+        bpy.ops.node.translate_attach_remove_on_cancel("INVOKE_DEFAULT")
+    return node
+
+
+class GNSCRIPT_OT_load_library(bpy.types.Operator, ImportHelper):
+    """Build the nodes of a gnscript .py, or of every .py in a folder, as node groups in a
+    GNScript Add-menu category (file or folder name). No modifier is changed"""
+    bl_idname = "gnscript.load_library"
+    bl_label = "Load Library"
+    bl_options = {"REGISTER", "UNDO"}
+
+    filename_ext = ".py"
+    filter_glob: StringProperty(default="*.py", options={"HIDDEN"})
+    relative_path: BoolProperty(name="Relative Path", default=True,
+                                description="Store the paths relative to the .blend file")
+    place: BoolProperty(name="Add to Tree", default=True,
+                        description="When one node is loaded, add it to the tree in the node editor")
+
+    def execute(self, context):
+        path = self.filepath
+        if not os.path.isfile(path):
+            path = os.path.dirname(path) if not os.path.isdir(path) else path  # folder: empty file name
+        if not os.path.isdir(path) and not os.path.isfile(path):
+            self.report({"ERROR"}, f"not found: {self.filepath}")
+            return {"CANCELLED"}
+        cat, groups, errors = _live().load_library(path, relative=self.relative_path)
+        for src, msg in errors:
+            self.report({"WARNING"}, f"{os.path.basename(src)}: {msg.splitlines()[0]} {' '.join(msg.splitlines()[1:2])}")
+        if self.place and len(groups) == 1:
+            _place(context, groups[0])
+        self.report({"ERROR" if errors and not groups else "INFO"},
+                    f"{cat}: {len(groups)} node(s)" + (f", {len(errors)} script(s) failed" if errors else ""))
+        return {"FINISHED"}
+
+
+class GNSCRIPT_OT_add_node(bpy.types.Operator):
+    """Add this script node to the tree"""
+    bl_idname = "gnscript.add_node"
+    bl_label = "Add Script Node"
+    bl_options = {"REGISTER", "UNDO"}
+
+    group: StringProperty(options={"HIDDEN"})
+    move: BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        return _edit_tree(context) is not None
+
+    def invoke(self, context, event):
+        return self._run(context, event)
+
+    def execute(self, context):
+        return self._run(context, None)
+
+    def _run(self, context, event):
+        g = bpy.data.node_groups.get(self.group)
+        if g is None:
+            self.report({"WARNING"}, f"no node group {self.group!r}")
+            return {"CANCELLED"}
+        if _place(context, g, move=self.move and event is not None, event=event) is None:
+            self.report({"WARNING"}, f"cannot add {g.name} here (it would contain itself)")
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class GNSCRIPT_OT_reload_category(bpy.types.Operator):
+    """Rebuild every script of this library category now"""
+    bl_idname = "gnscript.reload_category"
+    bl_label = "Reload Library"
+    bl_options = {"REGISTER", "UNDO"}
+
+    category: StringProperty(options={"HIDDEN"})
+
+    def execute(self, context):
+        live = _live()
+        done, bad = set(), 0
+        for g in live.categories().get(self.category, []):
+            src = os.path.normcase(live.abspath(g.gnscript_source))
+            if src not in done:
+                done.add(src)
+                bad += not live.rebuild_group(g)
+        self.report({"ERROR" if bad else "INFO"}, f"{self.category}: {len(done)} script(s), {bad} failed")
+        return {"FINISHED"}
+
+
 # ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------
+
+class GNSCRIPT_MT_add(bpy.types.Menu):
+    bl_label = "GNScript"
+    bl_idname = "GNSCRIPT_MT_add"
+
+    def draw(self, context):
+        layout = self.layout
+        for cat, groups in _live().categories().items():
+            layout.label(text=cat, icon="FILE_FOLDER")
+            for g in groups:
+                op = layout.operator("gnscript.add_node", text=g.name, icon="NODETREE")
+                op.group = g.name
+                op.move = True
+            layout.separator()
+        layout.operator("gnscript.load_library", text="Load Library...", icon="FILE_SCRIPT")
+
+
+def _draw_add_menu(self, context):
+    if _edit_tree(context) is not None:
+        self.layout.separator()
+        self.layout.menu("GNSCRIPT_MT_add", icon="FILE_SCRIPT")
+
+
+class GNSCRIPT_PT_library(bpy.types.Panel):
+    bl_label = "GNScript Library"
+    bl_space_type = "NODE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = "GNScript"
+
+    @classmethod
+    def poll(cls, context):
+        return context.space_data.tree_type == "GeometryNodeTree"
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator("gnscript.load_library", icon="FILE_SCRIPT")
+        for cat, groups in _live().categories().items():
+            box = layout.box()
+            row = box.row()
+            row.label(text=cat, icon="FILE_FOLDER")
+            op = row.operator("gnscript.reload_category", text="", icon="FILE_REFRESH")
+            op.category = cat
+            col = box.column(align=True)
+            for g in groups:
+                bad = (g.gnscript_status or "").startswith("ERROR")
+                r = col.row(align=True)
+                r.alert = bad
+                op = r.operator("gnscript.add_node", text=g.name, icon="ERROR" if bad else "NODETREE")
+                op.group = g.name
+
 
 def draw_group(layout, group, width: int = 0):
     if group is None or not group.gnscript_source:
@@ -206,8 +371,9 @@ def _source_changed(self, context):
     self.gnscript_mtime = ""  # force a rebuild on the next tick
 
 
-classes = (GNSCRIPT_OT_load, GNSCRIPT_OT_reload, GNSCRIPT_OT_open_source,
-           GNSCRIPT_OT_detach, GNSCRIPT_PT_modifier, GNSCRIPT_PT_node_editor)
+classes = (GNSCRIPT_OT_load, GNSCRIPT_OT_reload, GNSCRIPT_OT_open_source, GNSCRIPT_OT_detach,
+           GNSCRIPT_OT_load_library, GNSCRIPT_OT_add_node, GNSCRIPT_OT_reload_category,
+           GNSCRIPT_MT_add, GNSCRIPT_PT_modifier, GNSCRIPT_PT_node_editor, GNSCRIPT_PT_library)
 
 
 def register():
@@ -218,9 +384,11 @@ def register():
                                    description="Rebuild when the source file is saved")
     T.gnscript_status = StringProperty(name="Status")
     T.gnscript_mtime = StringProperty(name="Source mtime")  # repr(float): FloatProperty is single precision
-    T.gnscript_owner = StringProperty(name="Owner", description="Script that generated this helper group")
+    T.gnscript_owner = StringProperty(name="Owner", description="Script that generated this group")
+    T.gnscript_category = StringProperty(name="Category", description="GNScript Add-menu category (library)")
     for c in classes:
         bpy.utils.register_class(c)
+    bpy.types.NODE_MT_add.append(_draw_add_menu)
     if not bpy.app.timers.is_registered(_tick):
         bpy.app.timers.register(_tick, first_interval=POLL_INTERVAL, persistent=True)
 
@@ -228,9 +396,11 @@ def register():
 def unregister():
     if bpy.app.timers.is_registered(_tick):
         bpy.app.timers.unregister(_tick)
+    bpy.types.NODE_MT_add.remove(_draw_add_menu)
     for c in reversed(classes):
         bpy.utils.unregister_class(c)
     T = bpy.types.GeometryNodeTree
-    for p in ("gnscript_source", "gnscript_auto", "gnscript_status", "gnscript_mtime", "gnscript_owner"):
+    for p in ("gnscript_source", "gnscript_auto", "gnscript_status", "gnscript_mtime", "gnscript_owner",
+              "gnscript_category"):
         if hasattr(T, p):
             delattr(T, p)

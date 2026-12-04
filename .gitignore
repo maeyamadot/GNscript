@@ -11,3 +11,6 @@ __pycache__/
 .claude/
 .vscode/
 .idea/
+
+# personal scripts (not published)
+private/

@@ -7,7 +7,11 @@ the add-on, see __init__.py at the repository root):
     group.gnscript_auto     rebuild automatically when the file changes
     group.gnscript_status   last result, shown in the UI
     group.gnscript_mtime    repr() of the source mtime at the last build
-    group.gnscript_owner    on helper groups: "<source>::<tree name>" of the script that made them
+    group.gnscript_owner    on groups a script made itself: "<source>::<tree name>"
+    group.gnscript_category Add-menu category of a library node (load_library)
+
+One script run rebuilds every group made from it (main tree on a modifier's group,
+helper trees, the public nodes of a library).
 
 Rebuilding updates the group in place: interface sockets with the same
 name/type keep their identifiers, so values set on modifiers survive.
@@ -121,7 +125,11 @@ class _GnscriptName:
 
 
 def run_script(path: str):
-    """Execute a DSL script and return (Document, main tree name or None)."""
+    """Execute a DSL script. Returns (Document, main tree name or None, public tree names).
+
+    Public trees (the nodes a library offers): `nodes = [a, b]` in the script,
+    else `main`, else the last tree.
+    """
     check_script(path)
     script_dir = os.path.dirname(path)
     sys.path.insert(0, script_dir)  # helper modules next to the script (only while it runs)
@@ -134,8 +142,17 @@ def run_script(path: str):
             sys.path.remove(script_dir)
         except ValueError:
             pass
+    doc = gnscript.document()
     main = ns.get("main")
-    return gnscript.document(), (main.name if isinstance(main, gnscript.Tree) else None)
+    main_name = main.name if isinstance(main, gnscript.Tree) else None
+    pub = ns.get("nodes")
+    if isinstance(pub, gnscript.Tree):
+        pub = [pub]
+    if isinstance(pub, (list, tuple)) and all(isinstance(t, gnscript.Tree) for t in pub):
+        public = [t.name for t in pub]
+    else:
+        public = [main_name or (doc.trees[-1].name if doc.trees else "")]
+    return doc, main_name, [n for n in public if n]
 
 
 def _format_exc(path: str) -> str:
@@ -147,64 +164,79 @@ def _format_exc(path: str) -> str:
     return "\n".join(lines)
 
 
-def _helper_targets(doc, main_name: str, group, src: str) -> dict:
-    """Map IR tree names to node groups: the main tree -> `group`; helper trees -> groups
-    previously made by this script (never someone else's group with the same name)."""
-    targets = {main_name: group}
-    for t in doc.trees:
-        if t.name == main_name:
-            continue
-        owner = f"{src}::{t.name}"
-        found = next((g for g in bpy.data.node_groups if getattr(g, "gnscript_owner", "") == owner), None)
-        if found is None:
-            found = bpy.data.node_groups.new(t.name, "GeometryNodeTree")  # Blender adds .001 if taken
-            found.gnscript_owner = owner
-        targets[t.name] = found
-    return targets
+def source_groups(src: str) -> list:
+    """Groups that show the script `src` (absolute path) as their source."""
+    p = os.path.normcase(src)
+    return [g for g in bpy.data.node_groups
+            if getattr(g, "gnscript_source", "") and os.path.normcase(abspath(g.gnscript_source)) == p]
 
 
-def rebuild_group(group) -> bool:
-    """Rebuild `group` from its source script. Returns True on success."""
-    src = abspath(group.gnscript_source)
+def _owned(src: str, name: str):
+    owner = f"{src}::{name}"
+    return next((g for g in bpy.data.node_groups if getattr(g, "gnscript_owner", "") == owner), None)
+
+
+def rebuild_source(src: str, stored: str | None = None, main_group=None, category: str | None = None):
+    """Run the script `src` (absolute path) once and rebuild every group made from it.
+
+    main_group: the group that gets the main tree (a modifier's group). Without one, all
+    trees go to groups owned by the script (made on first use); the public ones show the
+    source (`stored`, as it is kept in the .blend), so they reload and appear in the UI.
+    category: put the public groups in this Add-menu category (a library).
+    Returns (ok, status, public groups).
+    """
     stamp = time.strftime("%H:%M:%S")
-    if not src or not os.path.isfile(src):
-        group.gnscript_status = f"ERROR {stamp}\nsource not found: {src or '(none)'}"
-        return False
+    groups = source_groups(src)
+    if main_group is None:
+        main_group = next((g for g in groups if not g.gnscript_owner), None)
+    stored = stored or (groups[0].gnscript_source if groups else src)
+
+    def fail(status):
+        for g in groups + ([main_group] if main_group and main_group not in groups else []):
+            g.gnscript_status = status
+        return False, status, []
+
     try:
-        group.gnscript_mtime = repr(os.path.getmtime(src))
+        mtime = repr(os.path.getmtime(src))
     except OSError:
-        pass
+        return fail(f"ERROR {stamp}\nsource not found: {src}")
+    for g in groups:
+        g.gnscript_mtime = mtime
 
     try:
         reload_library()
-        schema_path = ensure_schema()
-        os.environ["GN_SCHEMA"] = str(schema_path)
-        doc, main_name = run_script(src)
+        os.environ["GN_SCHEMA"] = str(ensure_schema())
+        doc, main_name, public = run_script(src)
     except Exception:
-        group.gnscript_status = f"ERROR {stamp}\n" + _format_exc(src)
-        print(f"[gnscript] {group.name}: script failed\n{traceback.format_exc()}")
-        return False
-
+        print(f"[gnscript] {src}: script failed\n{traceback.format_exc()}")
+        return fail(f"ERROR {stamp}\n" + _format_exc(src))
     if not doc.trees:
-        group.gnscript_status = f"ERROR {stamp}\nscript created no Tree"
-        return False
+        return fail(f"ERROR {stamp}\nscript created no Tree")
     from .validate import validate
     issues = validate(doc)
     errors = [i for i in issues if i.level == "error"]
     if errors:
-        group.gnscript_status = f"ERROR {stamp} (validation, tree unchanged)\n" + "\n".join(str(i) for i in errors[:8])
-        return False
+        return fail(f"ERROR {stamp} (validation, tree unchanged)\n" + "\n".join(str(i) for i in errors[:8]))
 
     main_name = main_name or doc.trees[-1].name
     global last_main_name
     last_main_name = main_name
+    targets = {}
+    for t in doc.trees:
+        if main_group is not None and t.name == main_name:
+            targets[t.name] = main_group
+            continue
+        g = _owned(src, t.name)
+        if g is None:
+            g = bpy.data.node_groups.new(t.name, "GeometryNodeTree")  # Blender adds .001 if taken
+            g.gnscript_owner = f"{src}::{t.name}"
+        targets[t.name] = g
     from .blender_build import build
     try:
-        _, build_issues = build(doc, targets=_helper_targets(doc, main_name, group, src))
+        _, build_issues = build(doc, targets=targets)
     except Exception:
-        group.gnscript_status = f"ERROR {stamp} (build)\n" + traceback.format_exc().splitlines()[-1]
-        print(f"[gnscript] {group.name}: build failed\n{traceback.format_exc()}")
-        return False
+        print(f"[gnscript] {src}: build failed\n{traceback.format_exc()}")
+        return fail(f"ERROR {stamp} (build)\n" + traceback.format_exc().splitlines()[-1])
 
     warnings = [str(i) for i in issues if i.level == "warning"] + \
                [f"[{i['level']}] {i['where']}: {i['msg']}" for i in build_issues]
@@ -212,30 +244,51 @@ def rebuild_group(group) -> bool:
     head = f"OK {stamp}  {len(doc.trees)} tree(s), {n_nodes} nodes"
     if warnings:
         head += f", {len(warnings)} warning(s)"
-    group.gnscript_status = "\n".join([head] + warnings[:8])
-    return True
+    status = "\n".join([head] + warnings[:8])
+
+    pub = [targets[n] for n in public if n in targets]
+    for g in pub:
+        if not g.gnscript_source:
+            g.gnscript_source = stored  # (update callback clears mtime: set it again below)
+        if category is not None:
+            g.gnscript_category = category
+    for g in set(source_groups(src)) | set(pub) | ({main_group} if main_group else set()):
+        g.gnscript_status = status
+        g.gnscript_mtime = mtime
+    return True, status, pub
+
+
+def rebuild_group(group) -> bool:
+    """Rebuild the script `group` was made from. Returns True on success."""
+    src = abspath(group.gnscript_source)
+    if not src or not os.path.isfile(src):
+        group.gnscript_status = f"ERROR {time.strftime('%H:%M:%S')}\nsource not found: {src or '(none)'}"
+        return False
+    ok, _, _ = rebuild_source(src, main_group=None if group.gnscript_owner else group)
+    return ok
+
+
+def _stored_path(path: str, relative: bool) -> str:
+    if relative and bpy.data.filepath:
+        try:
+            return bpy.path.relpath(path)
+        except ValueError:  # different drive
+            pass
+    return path
 
 
 def find_group_for_source(path: str):
-    p = os.path.normcase(abspath(path))
-    return next((g for g in bpy.data.node_groups
-                 if getattr(g, "gnscript_source", "") and os.path.normcase(abspath(g.gnscript_source)) == p), None)
+    groups = source_groups(abspath(path))
+    return next((g for g in groups if not g.gnscript_owner), groups[0] if groups else None)
 
 
 def load_script(obj, path: str, relative: bool = True):
     """Attach a script to `obj`: reuse the group already built from it, or make a new one,
     and put it on the active Geometry Nodes modifier (adding one if needed)."""
     group = find_group_for_source(path)
-    new = group is None
-    if new:
+    if group is None:
         group = bpy.data.node_groups.new(Path(path).stem, "GeometryNodeTree")
-        src = path
-        if relative and bpy.data.filepath:
-            try:
-                src = bpy.path.relpath(path)
-            except ValueError:  # different drive
-                src = path
-        group.gnscript_source = src
+        group.gnscript_source = _stored_path(path, relative)
         group.gnscript_auto = True
         if rebuild_group(group) and last_main_name and last_main_name not in bpy.data.node_groups:
             group.name = last_main_name  # name the group after the script's main tree
@@ -246,23 +299,64 @@ def load_script(obj, path: str, relative: bool = True):
     return group, mod
 
 
+def library_scripts(path: str) -> list[str]:
+    """A .py file, or the .py files of a folder (not _private.py, not __init__.py)."""
+    if os.path.isdir(path):
+        return sorted(os.path.join(path, f) for f in os.listdir(path)
+                      if f.endswith(".py") and not f.startswith("_"))
+    return [path]
+
+
+def load_library(path: str, relative: bool = True, category: str | None = None):
+    """Build the public nodes of a script, or of every script in a folder, as node groups
+    in an Add-menu category (default: the file or folder name). No modifier is touched.
+    Returns (category, [public groups], [(script, error status)])."""
+    path = os.path.normpath(path)
+    category = category or Path(path).stem
+    groups, errors = [], []
+    for src in library_scripts(path):
+        try:
+            check_script(src)
+        except (NotAGnscriptScript, SyntaxError, OSError) as e:
+            errors.append((src, str(e)))
+            continue
+        ok, status, pub = rebuild_source(src, stored=_stored_path(src, relative), category=category)
+        groups += pub
+        if not ok:
+            errors.append((src, status))
+    return category, groups, errors
+
+
+def categories() -> dict[str, list]:
+    """Add-menu categories: {category: [public node groups]}."""
+    cats: dict[str, list] = {}
+    for g in bpy.data.node_groups:
+        c = getattr(g, "gnscript_category", "")
+        if c and g.bl_idname == "GeometryNodeTree":
+            cats.setdefault(c, []).append(g)
+    return {c: sorted(gs, key=lambda g: g.name) for c, gs in sorted(cats.items())}
+
+
 def check_sources(force: bool = False) -> int:
-    """Rebuild every auto-reload group whose source (or the gnscript library) changed."""
+    """Rebuild every auto-reload script whose file (or the gnscript library) changed,
+    once per script however many groups it made."""
     global _lib_mtime
     lib = library_mtime()
     lib_changed = _lib_mtime and lib != _lib_mtime
     _lib_mtime = lib
-    n = 0
+    by_src: dict[str, list] = {}
     for g in list(bpy.data.node_groups):
         src = getattr(g, "gnscript_source", "")
-        if not src or not getattr(g, "gnscript_auto", False):
-            continue
-        p = abspath(src)
+        if src and getattr(g, "gnscript_auto", False):
+            by_src.setdefault(os.path.normcase(abspath(src)), []).append(g)
+    n = 0
+    for groups in by_src.values():
+        p = abspath(groups[0].gnscript_source)
         try:
-            mt = os.path.getmtime(p)
+            mt = repr(os.path.getmtime(p))
         except OSError:
             continue
-        if force or lib_changed or repr(mt) != g.gnscript_mtime:
-            rebuild_group(g)
+        if force or lib_changed or any(g.gnscript_mtime != mt for g in groups):
+            rebuild_group(groups[0])
             n += 1
     return n
