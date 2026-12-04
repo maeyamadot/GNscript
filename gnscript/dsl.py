@@ -418,7 +418,7 @@ class Tree:
         if zones.is_dynamic(ns.bl_idname):
             raise GNScriptError(f"{ns.alias} is a zone/dynamic node: use g.repeat(), g.simulation(), "
                                 f"g.for_each_element(), g.closure(), g.evaluate_closure(), g.capture_attribute(), "
-                                f"g.menu_switch() or g.index_switch()")
+                                f"g.menu_switch(), g.index_switch(), g.combine_bundle() or g.separate_bundle()")
         return self._add(ns, args, kwargs)
 
     # -- zones ------------------------------------------------------------------------
@@ -581,6 +581,60 @@ class Tree:
         outs = [(k, k, t, True) for k, t in zones.socket_table(node, node.items)[1]]
         return NodeRef(self, node, None, outs)
 
+    def combine_bundle(self, items: dict | None = None, **values) -> NodeRef:
+        """Combine Bundle: named values packed into one BUNDLE socket.
+
+            b = g.combine_bundle(mass=1.0, geometry=geo, velocity=typed("VECTOR"))   # b.bundle
+            b = g.combine_bundle({"Point Count": 3})                                 # any name
+        Item names are kept exactly as written: they are the keys that Separate Bundle and
+        Get Bundle Item (path=) look up. Types are inferred from the values (typed() to force).
+        """
+        values = {**(items or {}), **values}
+        node = ir.Node(self._new_id("combine_bundle"), "NodeCombineBundle")
+        self.ir.nodes.append(node)
+        node.items["bundle_items"] = self._bundle_items("combine_bundle", {k: _item_type(v) for k, v in values.items()})
+        for k, v in values.items():
+            self._set_input(node, k, v, multi=False)
+        outs = [(k, k, t, True) for k, t in zones.socket_table(node, node.items)[1]]
+        return NodeRef(self, node, None, outs)
+
+    def separate_bundle(self, bundle, items: dict | None = None, **types) -> NodeRef:
+        """Separate Bundle: pick named values out of a bundle. Keywords map item name -> type.
+
+            s = g.separate_bundle(b, mass="FLOAT", geometry="GEOMETRY")   # s.mass, s.geometry
+            s = g.separate_bundle(b)    # b straight from g.combine_bundle(): same items
+        Items missing from the bundle give the type's default value.
+        """
+        types = {**(items or {}), **types}
+        if not types:
+            src = bundle._sock() if isinstance(bundle, (Socket, NodeRef)) else None
+            node = self.ir.node(src.node_id) if src is not None and src.tree is self else None
+            if node is None or node.type != "NodeCombineBundle":
+                raise GNScriptError("separate_bundle: give the items, e.g. g.separate_bundle(b, mass='FLOAT') "
+                                    "(they are inferred only from a combine_bundle in the same tree)")
+            sig = {it["name"]: it["socket_type"] for it in node.items.get("bundle_items", [])}
+        else:
+            sig = {k: norm_item_type(t.type if isinstance(t, Typed) else t) for k, t in types.items()}
+        node = ir.Node(self._new_id("separate_bundle"), "NodeSeparateBundle")
+        self.ir.nodes.append(node)
+        node.items["bundle_items"] = self._bundle_items("separate_bundle", sig)
+        self._set_input(node, "Bundle", bundle, multi=False)
+        outs = [(k, k, t, True) for k, t in zones.socket_table(node, node.items)[1]]
+        return NodeRef(self, node, None, outs)
+
+    @staticmethod
+    def _bundle_items(what: str, sig: dict[str, str]) -> list[dict]:
+        if not sig:
+            raise GNScriptError(f"{what}: give at least one item, e.g. mass=1.0")
+        seen = {}
+        for name in sig:
+            if not name or "/" in name:
+                raise GNScriptError(f"{what}: bad item name {name!r} (nested paths are for get/store_bundle_item)")
+            if norm(name) in seen:
+                raise GNScriptError(f"{what}: item names {seen[norm(name)]!r} and {name!r} are too alike")
+            seen[norm(name)] = name
+        return [{"name": n, "socket_type": t} for n, t in sig.items()]
+
     def evaluate_closure(self, closure, outputs: dict, **inputs) -> NodeRef:
         """Evaluate Closure. The signature (item names and types) must match the closure."""
         node = ir.Node(self._new_id("evaluate_closure"), "NodeEvaluateClosure")
@@ -733,7 +787,7 @@ class Tree:
             given[s.identifier] = (s, v)
         return given
 
-    TYPE_PROPS = ("input_type", "data_type")
+    TYPE_PROPS = ("input_type", "data_type", "socket_type")   # socket_type: Store Bundle Item, list nodes
 
     @classmethod
     def _infer_types(cls, ns: NodeSchema, props: dict, given: dict) -> bool:

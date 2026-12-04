@@ -1,4 +1,5 @@
-"""Socket model of zone nodes and other nodes with dynamic item lists.
+"""Socket model of zone nodes and other nodes with dynamic item lists
+(zones, Closure, Capture Attribute, Menu / Index Switch, Combine / Separate Bundle).
 
 Zone item sockets have unstable identifiers (Item_3, Main_2, ...), so the IR
 refers to them by item *name*. Fixed sockets are referred to by identifier.
@@ -59,6 +60,11 @@ SPEC = {
     # Index Switch: inputs Index + one per item, named "0", "1", ... (special-cased below)
     "GeometryNodeIndexSwitch": dict(owner="self", in_=[("Index", "INT")], items_in=["index_switch_items"],
                                     out=[("Output", "UNKNOWN")], items_out=[]),
+    # Bundles: items are named values; Separate Bundle picks them out again by name
+    "NodeCombineBundle": dict(owner="self", in_=[], items_in=["bundle_items"],
+                              out=[("Bundle", "BUNDLE")], items_out=[]),
+    "NodeSeparateBundle": dict(owner="self", in_=[("Bundle", "BUNDLE")], items_in=[],
+                               out=[], items_out=["bundle_items"]),
 }
 
 ZONE_PAIRS = {

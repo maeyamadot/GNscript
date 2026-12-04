@@ -78,7 +78,7 @@ MIT
 | `gnscript/schema.py` | スキーマ照会（別名、ソケット解決、シグネチャ表示） | 不要 |
 | `gnscript/ir.py` | IR のデータ構造と JSON 入出力 | 不要 |
 | `gnscript/dsl.py` | IR を組み立てる Python DSL | 不要 |
-| `gnscript/zones.py` | Zone、Closure ノードのソケットモデル | 不要 |
+| `gnscript/zones.py` | Zone、Closure、Bundle など項目が可変のノードのソケットモデル | 不要 |
 | `gnscript/validate.py` | IR の静的検証（ソケット有無、型、多重リンク、循環） | 不要 |
 | `gnscript/blender_build.py` | IR → ノードツリー（自動レイアウト付き） | 要 |
 | `tools/run_in_blender.py` | Blender 内でビルド、評価、レンダリング | 要 |
@@ -176,6 +176,26 @@ kind.emit     # "Emit" が選ばれていれば True
 w = g.index_switch(g.index() % 3, 0.18, 0.12, 0.06)              # w.output
 ```
 
+### Bundle（examples/bundle_settings.py）
+
+名前付きの値をまとめて 1 本の BUNDLE ソケットで渡す。設定を作るノードと使うノードを分けるときに使う。
+
+```python
+b = g.combine_bundle(mass=1.0, geometry=geo, v=typed("VECTOR"))   # b.bundle。名前は書いたとおり
+b = g.combine_bundle({"Point Count": 3})                           # 空白を含む名前は dict で
+s = g.separate_bundle(b, mass="FLOAT", geometry="GEOMETRY")        # s.mass, s.geometry
+s = g.separate_bundle(b)              # 同じツリーの combine_bundle から直接つなぐときは項目を省略できる
+b2 = g.store_bundle_item(b, path="count", item=n)                 # 型（socket_type）はつないだ値から推論
+n = g.get_bundle_item(b2, "INT", path="count").item                # 取り出す側は型を指定する
+geo = g.set_geometry_bundle(geo, b2)                               # ジオメトリに持たせる
+b3 = g.get_geometry_bundle(geo).bundle
+```
+
+- 項目名がそのままキーになる（Zone と違い `point_count` → `Point Count` の変換はしない）。Separate Bundle と Get Bundle Item はこの名前で探す。
+- 型は値から推論する。指定したいときは `typed("INT", 0)`。
+- Combine Bundle から Separate Bundle へ直接つないだとき、名前や型が食い違う項目があると compile で警告する（無い項目は型の既定値になる）。
+- グループの入出力にも使える: `g.input("Settings", "BUNDLE")`。
+
 ### Color Ramp / カーブ（examples/ramp_curve_bars.py）
 
 ```python
@@ -260,7 +280,7 @@ python tools/gn.py install --uninstall
 
 ## 未対応・今後
 
-- Bundle 系（Combine / Separate Bundle）、Format String などの動的アイテム
+- Format String などの動的アイテム
 - 既存ノードツリー → DSL の逆変換（既存の .blend を例題にする、往復編集）
 - モディファイアのグループ入力に値を渡してビルドする（`--set Size=3` など）
 - MCP 化（AI から起動中の Blender に直接送り、ビューポートのスクリーンショットを受け取る）

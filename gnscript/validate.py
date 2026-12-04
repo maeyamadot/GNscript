@@ -161,6 +161,14 @@ def _validate_zones(t: ir.Tree, nodes: dict, E, W):
             for c in ("input_items", "output_items"):
                 if sig(src, c) != sig(dst, c):
                     W(dst.id, f"closure {c} {sig(dst, c)} differ from {src.id}: {sig(src, c)}")
+        if src.type == "NodeCombineBundle" and dst.type == "NodeSeparateBundle":
+            have = {i["name"]: i["socket_type"] for i in src.items.get("bundle_items", [])}
+            for i in dst.items.get("bundle_items", []):
+                if i["name"] not in have:
+                    W(dst.id, f"bundle item {i['name']!r} is not in {src.id} (gives the default value); "
+                              f"items there: {sorted(have)}")
+                elif have[i["name"]] != i["socket_type"]:
+                    W(dst.id, f"bundle item {i['name']!r} is {have[i['name']]} in {src.id}, read as {i['socket_type']}")
 
 
 def _validate_tree(t: ir.Tree, trees, schema: Schema) -> list[Issue]:
