@@ -134,14 +134,18 @@ EXT_ID = "gnscript_live"
 
 
 def extensions_dir(exe: str) -> Path:
-    """user_default extensions folder of the given Blender (portable or per-user)."""
-    exe_dir = Path(exe).resolve().parent
-    if (exe_dir / "portable").is_dir():
-        return exe_dir / "portable" / "extensions" / "user_default"
-    ver = next((d.name for d in exe_dir.iterdir() if d.is_dir() and d.name[:1].isdigit() and "." in d.name), None)
-    if ver is None:
-        raise SystemExit(f"cannot tell the Blender version from {exe_dir}")
-    return Path(os.environ["APPDATA"]) / "Blender Foundation" / "Blender" / ver / "extensions" / "user_default"
+    """user_default extensions folder of the given Blender (asked from Blender itself:
+    portable or per-user, any OS)."""
+    expr = "import bpy; print('EXTDIR=' + bpy.utils.user_resource('EXTENSIONS', path='user_default'))"
+    try:
+        out = subprocess.run([exe, "-b", "--factory-startup", "--python-expr", expr],
+                             capture_output=True, text=True, timeout=120).stdout
+    except OSError as e:
+        raise SystemExit(f"cannot run Blender ({exe}): {e}\nset GN_BLENDER to the path of blender(.exe)")
+    line = next((l for l in out.splitlines() if l.startswith("EXTDIR=")), None)
+    if line is None:
+        raise SystemExit(f"cannot get the extensions folder from {exe}")
+    return Path(line[len("EXTDIR="):].strip())
 
 
 REPO_MARKER = "_repo_root.txt"  # written into copy installs: where the gnscript repository is

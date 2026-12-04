@@ -9,6 +9,28 @@ script.py (Python DSL) ──> IR (JSON) ──> 静的検証 ──> Blender �
 
 対象: Blender 5.2.2（`schema/gn_schema_5.2.json`）
 
+## セットアップ
+
+必要: Blender 5.1 以上、Python 3.10 以上（CLI 用。依存パッケージなし）。
+
+```sh
+git clone <this repo> && cd GNscript
+# Blender の実行ファイルを指定（PATH に blender があれば不要）
+export GN_BLENDER=/path/to/blender            # PowerShell: $env:GN_BLENDER = "C:\path\to\blender.exe"
+python tools/gn.py install                    # 拡張機能を Blender に登録
+python tools/gn.py compile examples/wavy_grid.py              # Blender なしで検証できるか確認
+python tools/gn.py build examples/wavy_grid.py --render out/wavy.png   # Blender でビルドできるか確認
+```
+
+Blender の Preferences > Add-ons で "GNScript Live" を有効にし、Geometry Nodes モディファイアのパネルにある GNScript > Load Script で `examples/*.py` を読み込む。
+
+- Blender 5.1 / 5.2 以外では、アドオンが初回に `schema/gn_schema_<版>.json` を自動で作る（`python tools/gn.py dump-schema -o schema/gn_schema_<版>.json` でも可）。
+- スクリプトの書き方は「DSL の書き方」と `examples/` を参照。
+
+## License
+
+MIT
+
 ## 構成
 
 | パス | 役割 | bpy |
