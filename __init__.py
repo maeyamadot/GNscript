@@ -153,6 +153,7 @@ def _load_library(op, context, path):
     cat, groups, errors = _live().load_library(path, relative=op.relative_path)
     for src, msg in errors:
         op.report({"WARNING"}, f"{os.path.basename(src)}: {msg.splitlines()[0]} {' '.join(msg.splitlines()[1:2])}")
+    _sync_menus()
     if op.place and len(groups) == 1:
         _place(context, groups[0])
     op.report({"ERROR" if errors and not groups else "INFO"},
@@ -264,18 +265,75 @@ class GNSCRIPT_OT_reload_category(bpy.types.Operator):
 # UI
 # ---------------------------------------------------------------------------
 
+def _draw_nodes(layout, groups, move: bool):
+    """Nodes grouped by the file they come from: a file with several nodes gets a heading."""
+    for i, (stem, gs) in enumerate(_live().by_file(groups)):
+        if len(gs) > 1:
+            if i:
+                layout.separator()
+            layout.label(text=stem, icon="FILE_SCRIPT")
+        for g in gs:
+            bad = (g.gnscript_status or "").startswith("ERROR")
+            row = layout.row()
+            row.alert = bad
+            op = row.operator("gnscript.add_node", text=g.name, icon="ERROR" if bad else "NODETREE")
+            op.group = g.name
+            op.move = move
+
+
+# One Add submenu per category folder ("vellum", "vellum/solvers"), registered on demand.
+_menus: dict[str, type] = {}
+
+
+def _menu_id(path: str) -> str:
+    import hashlib
+    return "GNSCRIPT_MT_cat_" + hashlib.md5(path.encode("utf-8")).hexdigest()[:12]
+
+
+def _draw_folder(layout, path: str):
+    live = _live()
+    subs = [p for p in live.category_paths() if p.rsplit("/", 1)[0] == path and "/" in p]
+    for p in subs:
+        if p in _menus:
+            layout.menu(_menu_id(p), text=p.rsplit("/", 1)[-1], icon="FILE_FOLDER")
+    groups = live.categories().get(path, [])
+    if subs and groups:
+        layout.separator()
+    _draw_nodes(layout, groups, move=True)
+
+
+def _sync_menus():
+    """Register a submenu for every category folder (cheap when nothing changed)."""
+    for path in _live().category_paths():
+        if path in _menus:
+            continue
+        cls = type(_menu_id(path), (bpy.types.Menu,), {
+            "bl_idname": _menu_id(path), "bl_label": path.rsplit("/", 1)[-1], "gn_path": path,
+            "draw": lambda self, context: _draw_folder(self.layout, self.gn_path),
+        })
+        bpy.utils.register_class(cls)
+        _menus[path] = cls
+
+
+def _unregister_menus():
+    for cls in _menus.values():
+        try:
+            bpy.utils.unregister_class(cls)
+        except RuntimeError:
+            pass
+    _menus.clear()
+
+
 class GNSCRIPT_MT_add(bpy.types.Menu):
     bl_label = "GNScript"
     bl_idname = "GNSCRIPT_MT_add"
 
     def draw(self, context):
         layout = self.layout
-        for cat, groups in _live().categories().items():
-            layout.label(text=cat, icon="FILE_FOLDER")
-            for g in groups:
-                op = layout.operator("gnscript.add_node", text=g.name, icon="NODETREE")
-                op.group = g.name
-                op.move = True
+        tops = [p for p in _live().category_paths() if "/" not in p and p in _menus]
+        for p in tops:
+            layout.menu(_menu_id(p), text=p, icon="FILE_FOLDER")
+        if tops:
             layout.separator()
         layout.operator("gnscript.load_library", text="Load Script as Node...", icon="FILE_SCRIPT")
         layout.operator("gnscript.load_library_folder", text="Load Folder as Nodes...", icon="FILE_FOLDER")
@@ -305,13 +363,7 @@ class GNSCRIPT_PT_library(bpy.types.Panel):
             row.label(text=cat, icon="FILE_FOLDER")
             op = row.operator("gnscript.reload_category", text="", icon="FILE_REFRESH")
             op.category = cat
-            col = box.column(align=True)
-            for g in groups:
-                bad = (g.gnscript_status or "").startswith("ERROR")
-                r = col.row(align=True)
-                r.alert = bad
-                op = r.operator("gnscript.add_node", text=g.name, icon="ERROR" if bad else "NODETREE")
-                op.group = g.name
+            _draw_nodes(box.column(align=True), groups, move=False)
 
 
 def draw_group(layout, group, width: int = 0, modifier: bool = True):
@@ -403,6 +455,7 @@ class GNSCRIPT_PT_node_editor(bpy.types.Panel):
 def _tick():
     try:
         _live().check_sources()
+        _sync_menus()  # categories of a newly opened .blend
     except Exception as e:  # never kill the timer
         print(f"[gnscript] watcher error: {e}")
     return POLL_INTERVAL
@@ -438,6 +491,7 @@ def unregister():
     if bpy.app.timers.is_registered(_tick):
         bpy.app.timers.unregister(_tick)
     bpy.types.NODE_MT_add.remove(_draw_add_menu)
+    _unregister_menus()
     for c in reversed(classes):
         bpy.utils.unregister_class(c)
     T = bpy.types.GeometryNodeTree

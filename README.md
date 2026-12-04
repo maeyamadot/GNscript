@@ -51,12 +51,14 @@ script.py (Python DSL) ──> IR (JSON) ──> 静的検証 ──> Blender �
 
 1. Node Editor > Sidebar > GNScript で読み込む（モディファイアは変更しない）。
    - Load Script as Node: `.py` 1 つ。ファイル名がカテゴリ名になる。
-   - Load Folder as Nodes: フォルダ内の `.py` をまとめて（`_` で始まるものは除く）。フォルダ名がカテゴリ名になる。
+   - Load Folder as Nodes: フォルダ内の `.py` をサブフォルダごとまとめて。フォルダ名がカテゴリ名になる。
+     `_` や `.` で始まるファイル・フォルダは読まない（補助モジュール置き場に使える）。
    - ノードが 1 つだけなら、今のツリーに置かれる。
-2. Add メニュー（Shift+A）> GNScript > カテゴリ から置く。サイドバーの GNScript Library のボタンでも置ける。
+2. Add メニュー（Shift+A）> GNScript > フォルダ > サブフォルダ… から置く。サイドバーの GNScript Library のボタンでも置ける。
+   - サブフォルダはサブメニューになる。複数ノードを持つファイルは、ファイル名の見出しの下にまとまる。
 
 1 ファイルで複数ノードを公開するときは `nodes = [a, b]`。なければ `main`、それもなければ最後の Tree が公開される。
-それ以外の Tree は補助グループとして作られる。例: `examples/deform/`（`twist.py` は 1 ノード、`noise.py` は 2 ノード）。
+それ以外の Tree は補助グループとして作られる。例: `examples/deform/`（`twist.py` は 1 ノード、`noise.py` は 2 ノード、`util/remap.py` はジオメトリを持たない値だけのノード）。
 読み込んだノードはフェイクユーザー付きで、使っていなくても .blend に残る（不要なら Blender の Outliner などで外す）。
 フォルダに後から追加したファイルは、Load Folder as Nodes をやり直すと読み込まれる（既存のノードは作り直されるだけで重複しない）。
 

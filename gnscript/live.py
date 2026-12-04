@@ -250,7 +250,7 @@ def rebuild_source(src: str, stored: str | None = None, main_group=None, categor
     for g in pub:
         if not g.gnscript_source:
             g.gnscript_source = stored  # (update callback clears mtime: set it again below)
-        if category is not None and not g.gnscript_category:  # keeps its first category
+        if category is not None:  # the latest load decides the category
             g.gnscript_category = category
         if g.gnscript_category:
             g.use_fake_user = True  # library nodes stay in the .blend even when unused
@@ -301,28 +301,45 @@ def load_script(obj, path: str, relative: bool = True):
     return group, mod
 
 
-def library_scripts(path: str) -> list[str]:
-    """A .py file, or the .py files of a folder (not _private.py, not __init__.py)."""
-    if os.path.isdir(path):
-        return sorted(os.path.join(path, f) for f in os.listdir(path)
-                      if f.endswith(".py") and not f.startswith("_"))
-    return [path]
+def _skip(name: str) -> bool:
+    return name.startswith(("_", ".")) or name == "__pycache__"
+
+
+def library_scripts(path: str, category: str | None = None) -> list[tuple[str, str]]:
+    """[(script, category)] for a .py file, or for a folder and its subfolders.
+
+    Categories are folder paths: "vellum", "vellum/solvers". Files and folders starting
+    with "_" or "." are skipped (keep helper modules there).
+    """
+    category = category or Path(path).stem
+    if not os.path.isdir(path):
+        return [(path, category)]
+    out = []
+    for f in sorted(os.listdir(path)):
+        full = os.path.join(path, f)
+        if _skip(f):
+            continue
+        if os.path.isdir(full):
+            out += library_scripts(full, f"{category}/{f}")
+        elif f.endswith(".py"):
+            out.append((full, category))
+    return out
 
 
 def load_library(path: str, relative: bool = True, category: str | None = None):
-    """Build the public nodes of a script, or of every script in a folder, as node groups
-    in an Add-menu category (default: the file or folder name). No modifier is touched.
-    Returns (category, [public groups], [(script, error status)])."""
+    """Build the public nodes of a script, or of every script in a folder (subfolders
+    included), as node groups in Add-menu categories (the file / folder path). No modifier
+    is touched. Returns (category, [public groups], [(script, error status)])."""
     path = os.path.normpath(path)
     category = category or Path(path).stem
     groups, errors = [], []
-    for src in library_scripts(path):
+    for src, cat in library_scripts(path, category):
         try:
             check_script(src)
         except (NotAGnscriptScript, SyntaxError, OSError) as e:
             errors.append((src, str(e)))
             continue
-        ok, status, pub = rebuild_source(src, stored=_stored_path(src, relative), category=category)
+        ok, status, pub = rebuild_source(src, stored=_stored_path(src, relative), category=cat)
         groups += pub
         if not ok:
             errors.append((src, status))
@@ -330,13 +347,30 @@ def load_library(path: str, relative: bool = True, category: str | None = None):
 
 
 def categories() -> dict[str, list]:
-    """Add-menu categories: {category: [public node groups]}."""
+    """Add-menu categories: {"folder/sub": [public node groups]}."""
     cats: dict[str, list] = {}
     for g in bpy.data.node_groups:
         c = getattr(g, "gnscript_category", "")
         if c and g.bl_idname == "GeometryNodeTree":
             cats.setdefault(c, []).append(g)
     return {c: sorted(gs, key=lambda g: g.name) for c, gs in sorted(cats.items())}
+
+
+def category_paths() -> list[str]:
+    """Every category and its parent folders ("a", "a/b", ...)."""
+    paths = set()
+    for c in categories():
+        parts = c.split("/")
+        paths |= {"/".join(parts[:i]) for i in range(1, len(parts) + 1)}
+    return sorted(paths)
+
+
+def by_file(groups) -> list[tuple[str, list]]:
+    """[(script stem, [groups])] in file order: nodes grouped by the file they come from."""
+    files: dict[str, list] = {}
+    for g in groups:
+        files.setdefault(Path(abspath(g.gnscript_source)).stem, []).append(g)
+    return sorted(files.items())
 
 
 def check_sources(force: bool = False) -> int:
