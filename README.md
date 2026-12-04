@@ -13,11 +13,14 @@ script.py (Python DSL) ──> IR (JSON) ──> 静的検証 ──> Blender �
 
 必要: Blender 5.1 以上。
 
-1. GitHub の Code > Download ZIP で zip をダウンロードする（展開しない）。
-2. Blender で Edit > Preferences > Get Extensions を開き、右上の ∨ > Install from Disk でその zip を選ぶ。ファイル選択画面の右側にある Repository は User Default にする（他のリポジトリを選ぶと、そのフォルダに入る）。
-3. Add-ons で "GNScript Live" が有効になっていることを確認する。
-4. オブジェクトを選び、Properties > Modifiers の GNScript > Load Script で `.py` を読み込む。例は zip 内の `examples/` にある（展開して使う）。
+1. GitHub の Code > Download ZIP でダウンロードし、置いておく場所に展開する（`git clone` でもよい）。
+2. Blender で Edit > Preferences > Get Extensions > Repositories の「+」> Add Local Repository を選び、Directory に展開したフォルダの中の `blender` フォルダを指定する。
+3. Add-ons で "GNScript Live" を有効にする。
+4. オブジェクトを選び、Properties > Modifiers の GNScript > Load Script で `.py` を読み込む。例は `examples/` にある。
 
+- 拡張機能は展開したフォルダから直接動く。フォルダを消したり移したりしないこと（移したら Repository の Directory を直す）。
+- 更新は、展開したフォルダを新しい版で置き換える（`git pull`）。アドオンの UI の変更は Blender の再起動後に反映される。
+- zip を展開せずに Install from Disk で入れることもできる（Repository は User Default を選ぶ）。この場合は更新のたびに入れ直す。ローカルリポジトリ方式と同時に入れないこと（同じ id が衝突する）。
 - Blender 5.1 / 5.2 以外では、初回にノード情報（`schema/gn_schema_<版>.json`）を自動で作る。
 - スクリプトの書き方は「使い方」「DSL の書き方」と `examples/` を参照。
 - 開発者向けの CLI（Python 3.10 以上、依存パッケージなし）は「CLI」を参照。
@@ -222,16 +225,10 @@ python tools/gn.py live examples/wavy_grid.py      # Blender を起動し、新�
 python tools/gn.py live --blend my_scene.blend     # 既存の .blend を開く（アドオンだけ有効化）
 ```
 
-### 開発用のインストール（リポジトリを直接使う）
+### 開発用のインストール
 
-リポジトリを編集すればそのまま反映される形で入れる（gnscript ライブラリとスクリプトは即時、アドオンの UI は Blender 再起動後）。
-
-1. Preferences > Get Extensions > Repositories の「+」> Add Local Repository
-2. Directory にこのリポジトリの `blender` フォルダ（`<clone 先>/blender`）を指定
-3. Add-ons で「GNScript Live」を有効化
-
+「セットアップ」のローカルリポジトリ方式がそのまま開発用になる（リポジトリの編集が即時反映）。
 `blender/gnscript_live` はリポジトリのルートを読み込むだけのローダー（`blender_manifest.toml` はルートと同じ内容に保つ）。
-ZIP で入れた GNScript Live があれば先に削除する（同じ id が 2 つあると衝突する）。
 
 リンクを作れるドライブなら CLI でも入れられる（exFAT は不可）:
 
