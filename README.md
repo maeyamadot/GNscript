@@ -150,7 +150,21 @@ cap = g.capture_attribute(geo, domain="POINT", next_position=p)    # cap.geometr
 kind = g.menu_switch(g.input("Type", "MENU", default="Emit"), Emit=a, Volume=b)
 kind.output   # 選ばれた項目の値（data_type は値から推論。明示も可）
 kind.emit     # "Emit" が選ばれていれば True
+
+# Index Switch: 位置引数の順に 0, 1, 2, ...
+w = g.index_switch(g.index() % 3, 0.18, 0.12, 0.06)              # w.output
 ```
+
+### Color Ramp / カーブ（examples/ramp_curve_bars.py）
+
+```python
+g.color_ramp(x, stops=[(0, (0, 0, 1)), (1, (1, 0, 0, 1))], interpolation="EASE")   # 色は RGB か RGBA
+g.float_curve(value=x, points=[(0, 0), (0.4, 0.9, "VECTOR"), (1, 1)])            # (x, y[, handle])
+g.rgb_curves(color=c, c=[...], r=[...], g=[...], b=[...])   # 省略したチャンネルは恒等
+g.vector_curves(vector=v, x=[...], y=[...], z=[...])
+```
+
+`clip=[min_x, min_y, max_x, max_y]`（`False` でクリップなし）。省略時は既定範囲を点が収まるよう広げる。
 
 MENU 入力の既定値は、Menu Switch とつながって項目が決まった後にビルダーが設定する。
 
@@ -222,7 +236,7 @@ python tools/gn.py install --uninstall
 
 ## 未対応・今後
 
-- Bundle 系（Combine / Separate Bundle）、Menu Switch、Index Switch などの動的アイテム
+- Bundle 系（Combine / Separate Bundle）、Format String などの動的アイテム
 - 既存ノードツリー → DSL の逆変換（既存の .blend を例題にする、往復編集）
 - モディファイアのグループ入力に値を渡してビルドする（`--set Size=3` など）
 - MCP 化（AI から起動中の Blender に直接送り、ビューポートのスクリーンショットを受け取る）

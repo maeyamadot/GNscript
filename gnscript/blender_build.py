@@ -192,6 +192,9 @@ def _build_tree(t: ir.Tree, bt, trees) -> list[dict]:
                 try:
                     if coll_name == "enum_items":  # Menu Switch: items have a name only
                         item = coll.new(it["name"])
+                    elif coll_name == "index_switch_items":  # sockets are named "0", "1", ... by Blender
+                        coll.new()
+                        continue
                     else:
                         item = coll.new(it["socket_type"], it["name"])
                 except Exception as e:
@@ -200,6 +203,13 @@ def _build_tree(t: ir.Tree, bt, trees) -> list[dict]:
                 if item.name != it["name"]:
                     issues.append(_issue("warning", f"{t.name}/{n.id}",
                                          f"item {it['name']!r} was renamed to {item.name!r} by Blender"))
+
+    for n in t.nodes:
+        if n.data and n.id in bnodes:
+            try:
+                _apply_data(bnodes[n.id], n.data)
+            except Exception as e:
+                issues.append(_issue("error", f"{t.name}/{n.id}", f"data: {e}"))
 
     by_name = lambda n: n.type in GROUP_IO or n.type == "GeometryNodeGroup"
 
@@ -246,6 +256,38 @@ def _build_tree(t: ir.Tree, bt, trees) -> list[dict]:
 
     _layout(t, bnodes)
     return issues
+
+
+def _apply_data(bn, data: dict):
+    """Color Ramp stops / curve points (see zones.check_data for the shape)."""
+    if "color_ramp" in data:
+        d, ramp = data["color_ramp"], bn.color_ramp
+        for k in ("interpolation", "color_mode", "hue_interpolation"):
+            if k in d:
+                setattr(ramp, k, d[k])
+        els = ramp.elements
+        while len(els) > 1:
+            els.remove(els[-1])
+        (p0, c0), rest = d["elements"][0], d["elements"][1:]
+        els[0].position, els[0].color = p0, c0
+        for p, c in rest:
+            els.new(p).color = c
+    if "mapping" in data:
+        d, m = data["mapping"], bn.mapping
+        clip = d.get("clip")
+        m.use_clip = clip is not None
+        if clip is not None:
+            m.clip_min_x, m.clip_min_y, m.clip_max_x, m.clip_max_y = clip
+        for curve, want in zip(m.curves, d["curves"]):
+            pts = curve.points
+            while len(pts) > len(want):
+                pts.remove(pts[-1])
+            while len(pts) < len(want):
+                pts.new(want[0][0], want[0][1])
+            for pt, w in zip(pts, sorted(want, key=lambda w: w[0])):
+                pt.location = (w[0], w[1])
+                pt.handle_type = w[2] if len(w) > 2 else "AUTO"
+        m.update()
 
 
 def _layout(t: ir.Tree, bnodes):

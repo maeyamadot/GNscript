@@ -61,6 +61,10 @@ class Node:
     paired_output: str = ""
     # dynamic item collections: {"repeat_items": [{"name": "Geometry", "socket_type": "GEOMETRY"}]}
     items: dict = field(default_factory=dict)
+    # node data that is neither a property nor a socket:
+    #   {"color_ramp": {"interpolation": "LINEAR", "elements": [[0.0, [r, g, b, a]], ...]}}
+    #   {"mapping": {"curves": [[[x, y], [x, y, "VECTOR"], ...], ...], "clip": [x0, y0, x1, y1] | null}}
+    data: dict = field(default_factory=dict)
 
 
 @dataclass

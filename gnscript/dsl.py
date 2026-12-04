@@ -417,7 +417,8 @@ class Tree:
         ns = self.schema.get(type_)
         if zones.is_dynamic(ns.bl_idname):
             raise GNScriptError(f"{ns.alias} is a zone/dynamic node: use g.repeat(), g.simulation(), "
-                                f"g.for_each_element(), g.closure(), g.evaluate_closure() or g.capture_attribute()")
+                                f"g.for_each_element(), g.closure(), g.evaluate_closure(), g.capture_attribute(), "
+                                f"g.menu_switch() or g.index_switch()")
         return self._add(ns, args, kwargs)
 
     # -- zones ------------------------------------------------------------------------
@@ -556,6 +557,30 @@ class Tree:
         outs = [(k, k, t, True) for k, t in zones.socket_table(node, node.items)[1]]
         return NodeRef(self, node, None, outs)
 
+    def index_switch(self, index, *values, data_type: str | None = None) -> NodeRef:
+        """Index Switch: output = values[index].
+
+            col = g.index_switch(i, (1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1))   # col.output
+        data_type is inferred from the values (FLOAT, INT, VECTOR, RGBA, GEOMETRY, ...).
+        """
+        if not values:
+            raise GNScriptError("index_switch: give at least one value, e.g. g.index_switch(i, a, b)")
+        if data_type is None:
+            linked = [v for v in values if isinstance(v, (Socket, NodeRef, Typed))]
+            data_type = _item_type((linked or list(values))[0])
+        data_type = norm_item_type(data_type)
+        allowed = self.schema.nodes["GeometryNodeIndexSwitch"].props["data_type"]["items"]
+        if data_type not in allowed:
+            raise GNScriptError(f"index_switch: data_type {data_type!r} not in {allowed}")
+        node = ir.Node(self._new_id("index_switch"), "GeometryNodeIndexSwitch", props={"data_type": data_type})
+        self.ir.nodes.append(node)
+        node.items["index_switch_items"] = [{"name": str(i), "socket_type": data_type} for i in range(len(values))]
+        self._set_input(node, "Index", index, multi=False)
+        for i, v in enumerate(values):
+            self._set_input(node, str(i), v, multi=False)
+        outs = [(k, k, t, True) for k, t in zones.socket_table(node, node.items)[1]]
+        return NodeRef(self, node, None, outs)
+
     def evaluate_closure(self, closure, outputs: dict, **inputs) -> NodeRef:
         """Evaluate Closure. The signature (item names and types) must match the closure."""
         node = ir.Node(self._new_id("evaluate_closure"), "NodeEvaluateClosure")
@@ -599,6 +624,7 @@ class Tree:
         label = kwargs.pop("label", "")
         props = dict(kwargs.pop("props", {}) or {})
         args = list(args)
+        data = self._node_data(ns, kwargs)
 
         # positional enum values (anywhere, e.g. store_named_attribute(geo, "INT", ...)) -> properties
         enum_props = [p for p in ns.props.values() if p["type"] == "ENUM"]
@@ -631,7 +657,7 @@ class Tree:
         if self._infer_types(ns, props, given):
             given = self._map_inputs(ns, props, sock_kw, args)
 
-        node = ir.Node(self._new_id(ns.alias), ns.bl_idname, props=props, label=label)
+        node = ir.Node(self._new_id(ns.alias), ns.bl_idname, props=props, label=label, data=data)
         self.ir.nodes.append(node)
 
         for ident, (s, v) in given.items():
@@ -639,6 +665,55 @@ class Tree:
 
         outs = [(s.identifier, s.name, s.type, s.enabled) for s in ns.outputs(props) if s.type != "CUSTOM"]
         return NodeRef(self, node, ns, outs)
+
+    @staticmethod
+    def _node_data(ns: NodeSchema, kwargs: dict) -> dict:
+        """Pop Color Ramp / curve keywords from kwargs into IR node data.
+
+            g.color_ramp(fac, stops=[(0, (0, 0, 1)), (1, (1, 0, 0))], interpolation="EASE")
+            g.float_curve(value, points=[(0, 0), (0.5, 0.8), (1, 1)])       # (x, y[, "VECTOR"])
+            g.rgb_curves(color, c=[...], r=[...], g=[...], b=[...])          # channels left out: identity
+            g.vector_curves(vec, x=[...], y=[...], z=[...])
+        clip: [min_x, min_y, max_x, max_y], False for none; default covers the points.
+        """
+        t = ns.bl_idname
+        if t == "ShaderNodeValToRGB":
+            d = {k: kwargs.pop(k) for k in list(kwargs) if k in zones.RAMP_ENUMS}
+            stops = kwargs.pop("stops", None)
+            if stops is None and not d:
+                return {}
+            if stops is None:
+                stops = [(0.0, (0, 0, 0, 1)), (1.0, (1, 1, 1, 1))]
+            try:
+                d["elements"] = [[float(p), [float(x) for x in c] + [1.0] * (4 - len(c))]
+                                 for p, c in sorted(stops, key=lambda e: e[0])]
+            except (TypeError, ValueError):
+                raise GNScriptError(f"color_ramp stops {stops!r}: want [(position, (r, g, b[, a])), ...]")
+            data = {"color_ramp": d}
+        elif t in zones.CURVES:
+            names, default_clip = zones.CURVES[t]
+            keys = {"value": "points"} if t == "ShaderNodeFloatCurve" else {n: n for n in names}
+            given = {n: kwargs.pop(k) for n, k in keys.items() if k in kwargs}
+            clip = kwargs.pop("clip", None)
+            if not given and clip is None:
+                return {}
+            x0, y0, x1, y1 = default_clip
+            try:
+                curves = [sorted([[float(p[0]), float(p[1])] + list(p[2:]) for p in given[n]], key=lambda p: p[0])
+                          if n in given else [[x0, y0], [x1, y1]] for n in names]
+            except (TypeError, ValueError, IndexError):
+                raise GNScriptError(f"{ns.alias}: curve points want [(x, y), ...] or (x, y, handle)")
+            if clip is None:  # default clip, grown to the points
+                xs = [p[0] for c in curves for p in c] + [x0, x1]
+                ys = [p[1] for c in curves for p in c] + [y0, y1]
+                clip = [min(xs), min(ys), max(xs), max(ys)]
+            data = {"mapping": {"curves": curves, "clip": None if clip is False else list(clip)}}
+        else:
+            return {}
+        errs = zones.check_data(t, data)
+        if errs:
+            raise GNScriptError(f"{ns.alias}: " + "; ".join(errs))
+        return data
 
     @staticmethod
     def _map_inputs(ns: NodeSchema, props, sock_kw, args) -> dict[str, tuple]:

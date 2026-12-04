@@ -193,6 +193,8 @@ def _validate_tree(t: ir.Tree, trees, schema: Schema) -> list[Issue]:
                     E(n.id, f"unknown property {pid!r}")
                 elif p["type"] == "ENUM" and not p.get("is_flag") and v not in p["items"]:
                     E(n.id, f"property {pid}={v!r} not in {p['items']}")
+        for msg in zones.check_data(n.type, n.data or {}):
+            E(n.id, msg)
         ins[n.id] = _socket_table(t, trees, schema, n, "inputs", issues, n.id) or {}
         outs[n.id] = _socket_table(t, trees, schema, n, "outputs", issues, n.id) or {}
         for k in n.inputs:
