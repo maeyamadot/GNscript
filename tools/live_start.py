@@ -37,7 +37,8 @@ else:
 
 if args.script:
     import importlib  # the add-on's own copy of gnscript (installed, or registered from the repo above)
-    live = importlib.import_module((EXT if EXT in sys.modules else "gnscript_live") + ".gnscript.live")
+    live = importlib.import_module(
+        next(m for m in (EXT + ".dev", EXT, "gnscript_live") if m in sys.modules) + ".gnscript.live")
     mesh = bpy.data.meshes.new("GNScript")
     obj = bpy.data.objects.new("GNScript", mesh)
     bpy.context.scene.collection.objects.link(obj)

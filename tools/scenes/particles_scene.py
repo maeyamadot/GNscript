@@ -48,7 +48,8 @@ except Exception:
     spec.loader.exec_module(gnscript_live)
     gnscript_live.register()
 import importlib  # the add-on's own copy of gnscript (installed, or registered from the repo above)
-live = importlib.import_module((EXT if EXT in sys.modules else "gnscript_live") + ".gnscript.live")
+live = importlib.import_module(
+    next(m for m in (EXT + ".dev", EXT, "gnscript_live") if m in sys.modules) + ".gnscript.live")
 
 # --- a new scene: never touch the user's objects ------------------------------------------
 scene = bpy.data.scenes.new("GNScript Particles")

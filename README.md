@@ -227,11 +227,14 @@ python tools/gn.py live --blend my_scene.blend     # 既存の .blend を開く�
 リポジトリのルートがそのまま拡張機能（`blender_manifest.toml`、`__init__.py`）です。読み込み時のモジュール名は `bl_ext.user_default.gnscript_live` です。
 
 ```powershell
-python tools/gn.py install              # GN_BLENDER（未設定なら PATH 上の blender）にリンクを張る
+python tools/gn.py install              # GN_BLENDER（未設定なら PATH 上の blender）に、このリポジトリを使う形で入れる
 python tools/gn.py install --uninstall
+python tools/gn.py install --copy       # 単なるコピー（編集後は入れ直し）
 ```
 
-- リンク（Windows はジャンクション）なので、編集がそのまま反映されます。exFAT などリンクを作れないドライブではコピーになるので、編集後に `install` をやり直してください。
+- どちらの方式でもリポジトリの編集がそのまま反映されます（gnscript ライブラリとスクリプトは即時、アドオンの UI は Blender 再起動後）。
+  - 通常はリンク（Windows はジャンクション）を作る。
+  - exFAT などリンクを作れないドライブでは、リポジトリから読み込む小さなローダー拡張機能を入れる（`_dev_repo.txt` にリポジトリの場所を記録）。
 - `gn.py live` は、インストール済みの拡張機能があればそれを使い、なければリポジトリから直接登録します。
 
 - **Properties > Modifiers > GNScript**: Load Script で `.py` を選ぶと、アクティブな Geometry Nodes モディファイア（なければ追加）にノードグループが入ります。同じパネルに Auto Reload、Reload、Open Source（外部エディタで開く）、Detach（ソースとの紐付けを解除して通常のグループに戻す）と、状態・エラーの表示があります。
