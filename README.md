@@ -123,10 +123,27 @@ main = g                                                   # build 対象（省�
 - 残りの位置引数は、有効な入力ソケットに順番に入る。
 - 型の合わない定数（BOOLEAN ソケットに文字列、FLOAT にベクトルなど）は compile 時にエラーになる。
 - 出力: `node.mesh`、`node.out("UV Map")`、`node["Points"]`。ノードをそのまま値として使うと最初の有効な出力になる。`x, y, z = g.separate_xyz(v)` のように展開もできる。
-- 演算子: `+ - * / ** %` と単項 `-` は Math、Vector Math（ベクトル×スカラーは SCALE）、Integer Math に変換。`< <= > >=` は Compare、`& | ^ ~` は Boolean Math に変換。
-- 複数入力ソケット（Join Geometry など）にはリストを渡す: `g.join_geometry([a, b])`。
+- 演算子: `+ - * / ** %` と単項 `-` は Math、Vector Math（ベクトル×スカラーは SCALE）、Integer Math に変換。`< <= > >=` は Compare、`& | ^ ~` は Boolean Math に変換。`== !=` も Compare（数どうしは FLOAT と Epsilon 0.001、整数どうしは INT、ベクトルは要素ごと、文字列・オブジェクト・マテリアルなども）で、真偽値どうしは Boolean Math の XNOR / XOR。`None` との比較は Python のまま（`sock == None` は False）。ソケットを `if` や `and` / `or` で真偽値として使うとエラー（ツリーの中の選択は `g.switch`）。
+- 複数入力ソケット（Join Geometry など）にはリストを渡す: `g.join_geometry([a, b])`。ソケットの中の並び（結合の順）はリストの順になる。
 - 型の自動推論: Switch、Compare、Store Named Attribute などは、つないだソケットの型から `input_type` / `data_type` を自動で決める。明示指定があればそちらが優先。
 - サブグループ: 別の `Tree` を作って `g.group(other, length=0.5)` で使う。
+- 別ファイルのノード: `gnscript.use("pack.py")` でそのスクリプトを実行し、作られた Tree を受け取る。ノードを組み合わせたツリーを書くときに使う。
+
+```python
+import gnscript
+from gnscript import Tree
+
+pack = gnscript.use("pack")                 # このスクリプトからの相対パス。.py は省略できる
+solver = gnscript.use("../rbd/solver.py")
+g = Tree("My Setup")
+geo = g.group(pack.main, geometry=g.input("Geometry"))
+g.output("Geometry", g.group(solver.main, geometry=geo).geometry)
+```
+
+  - 返り値の `.main` と `.nodes` はライブラリと同じ規則（`nodes`、なければ `main`、なければ最後の Tree）。`used["Tree 名"]` で補助の Tree も取れ、`used.名前` でそのスクリプトのほかの変数も読める。
+  - 同じファイルを何度 use しても実行は 1 回だけ（ツリーは重複しない）。互いに use し合うとエラーになる。
+  - そのスクリプトのフォルダも、実行中は import の対象になる（`_rbd.py` のような補助モジュールが使える）。
+  - ライブ環境では、use したファイルのツリーはそのファイルが持つグループに入る（ライブラリとして読み込んだノードと同じグループを共有し、コピーを作らない）。use したファイルを保存すると、それを使うスクリプトも作り直される。
 
 ## Zone
 

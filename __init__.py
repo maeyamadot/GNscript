@@ -54,7 +54,9 @@ class GNSCRIPT_OT_load(bpy.types.Operator, ImportHelper):
         return context.object is not None
 
     def execute(self, context):
-        group, mod = _live().load_script(context.object, self.filepath, relative=self.relative_path)
+        # the file browser hands over "//..." when the operator has relative_path
+        path = os.path.normpath(bpy.path.abspath(self.filepath))
+        group, mod = _live().load_script(context.object, path, relative=self.relative_path)
         status = group.gnscript_status.splitlines()[0] if group.gnscript_status else ""
         self.report({"ERROR" if status.startswith("ERROR") else "INFO"}, f"{group.name}: {status}")
         return {"FINISHED"}
@@ -176,10 +178,11 @@ class GNSCRIPT_OT_load_library(bpy.types.Operator, ImportHelper):
                         description="When one node is loaded, add it to the tree in the node editor")
 
     def execute(self, context):
-        if not os.path.isfile(self.filepath):
-            self.report({"ERROR"}, f"not a file: {self.filepath}")
+        path = os.path.normpath(bpy.path.abspath(self.filepath))  # may come as "//..."
+        if not os.path.isfile(path):
+            self.report({"ERROR"}, f"not a file: {path}")
             return {"CANCELLED"}
-        return _load_library(self, context, self.filepath)
+        return _load_library(self, context, path)
 
 
 class GNSCRIPT_OT_load_library_folder(bpy.types.Operator):
@@ -201,7 +204,7 @@ class GNSCRIPT_OT_load_library_folder(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, context):
-        path = os.path.normpath(self.directory)
+        path = os.path.normpath(bpy.path.abspath(self.directory))
         if not os.path.isdir(path):
             self.report({"ERROR"}, f"not a folder: {self.directory}")
             return {"CANCELLED"}

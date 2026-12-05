@@ -6,12 +6,15 @@ the add-on, see __init__.py at the repository root):
     group.gnscript_source   path of the .py (may be //relative to the .blend)
     group.gnscript_auto     rebuild automatically when the file changes
     group.gnscript_status   last result, shown in the UI
-    group.gnscript_mtime    repr() of the source mtime at the last build
+    group.gnscript_mtime    repr() of the source mtime at the last build, then
+                            "|<file>=<mtime>" for each script it read with gnscript.use()
     group.gnscript_owner    on groups a script made itself: "<source>::<tree name>"
     group.gnscript_category Add-menu category of a library node (load_library)
 
 One script run rebuilds every group made from it (main tree on a modifier's group,
-helper trees, the public nodes of a library).
+helper trees, the public nodes of a library). Trees of a script read with
+gnscript.use() go to the groups that script owns (shared, not copied), and a change
+to that script rebuilds the scripts that use it.
 
 Rebuilding updates the group in place: interface sockets with the same
 name/type keep their identifiers, so values set on modifiers survive.
@@ -44,6 +47,21 @@ last_main_name: str | None = None  # main tree name of the last successful scrip
 
 def abspath(p: str) -> str:
     return os.path.normpath(bpy.path.abspath(p)) if p else ""
+
+
+def source_stamp(src: str, deps=()) -> str:
+    """gnscript_mtime of a script and the scripts it uses ("missing" for a file that is gone)."""
+    def mt(p):
+        try:
+            return repr(os.path.getmtime(p))
+        except OSError:
+            return "missing"
+    return "|".join([mt(src)] + [f"{d}={mt(d)}" for d in deps])
+
+
+def stamp_deps(stamp: str) -> list[str]:
+    """The used scripts recorded in a gnscript_mtime."""
+    return [part.rsplit("=", 1)[0] for part in (stamp or "").split("|")[1:]]
 
 
 def library_mtime() -> float:
@@ -196,17 +214,18 @@ def rebuild_source(src: str, stored: str | None = None, main_group=None, categor
             g.gnscript_status = status
         return False, status, []
 
-    try:
-        mtime = repr(os.path.getmtime(src))
-    except OSError:
+    if not os.path.isfile(src):
         return fail(f"ERROR {stamp}\nsource not found: {src}")
-    for g in groups:
-        g.gnscript_mtime = mtime
+    old_deps = stamp_deps(groups[0].gnscript_mtime) if groups else []
+    for g in groups:  # a failing script is not run again until a file changes
+        g.gnscript_mtime = source_stamp(src, old_deps)
 
     try:
         reload_library()
         os.environ["GN_SCHEMA"] = str(ensure_schema())
         doc, main_name, public = run_script(src)
+        from .dsl import dependencies, origins
+        deps, origin = dependencies(), origins()
     except Exception:
         print(f"[gnscript] {src}: script failed\n{traceback.format_exc()}")
         return fail(f"ERROR {stamp}\n" + _format_exc(src))
@@ -226,10 +245,11 @@ def rebuild_source(src: str, stored: str | None = None, main_group=None, categor
         if main_group is not None and t.name == main_name:
             targets[t.name] = main_group
             continue
-        g = _owned(src, t.name)
+        owner = origin.get(t.name, src)  # a used script's trees: the groups that script owns
+        g = _owned(owner, t.name)
         if g is None:
             g = bpy.data.node_groups.new(t.name, "GeometryNodeTree")  # Blender adds .001 if taken
-            g.gnscript_owner = f"{src}::{t.name}"
+            g.gnscript_owner = f"{owner}::{t.name}"
         targets[t.name] = g
     from .blender_build import build
     try:
@@ -246,6 +266,7 @@ def rebuild_source(src: str, stored: str | None = None, main_group=None, categor
         head += f", {len(warnings)} warning(s)"
     status = "\n".join([head] + warnings[:8])
 
+    mtime = source_stamp(src, deps)
     pub = [targets[n] for n in public if n in targets]
     for g in pub:
         if not g.gnscript_source:
@@ -388,10 +409,9 @@ def check_sources(force: bool = False) -> int:
     n = 0
     for groups in by_src.values():
         p = abspath(groups[0].gnscript_source)
-        try:
-            mt = repr(os.path.getmtime(p))
-        except OSError:
+        if not os.path.isfile(p):
             continue
+        mt = source_stamp(p, stamp_deps(groups[0].gnscript_mtime))
         if force or lib_changed or any(g.gnscript_mtime != mt for g in groups):
             rebuild_group(groups[0])
             n += 1

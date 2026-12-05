@@ -58,14 +58,111 @@ INTERFACE_TYPES = {
 SCHEMA_TO_INTERFACE = {v[1]: k for k, v in INTERFACE_TYPES.items()}
 
 _TREES: list["Tree"] = []
+_USED: dict[str, "Used | None"] = {}   # file -> its Used (None while it runs: a cycle)
+_USING: list[str] = []                 # files being run by use(), innermost last
+_ORIGIN: dict[str, str] = {}           # tree name -> file that made it (trees from use() only)
 
 
 def reset():
     _TREES.clear()
+    _USED.clear()
+    _USING.clear()
+    _ORIGIN.clear()
 
 
 def document() -> ir.Document:
     return ir.Document([t.ir for t in _TREES])
+
+
+def dependencies() -> list[str]:
+    """Files read with use() since reset(), in the order they were first used."""
+    return [p for p, u in _USED.items() if u is not None]
+
+
+def origins() -> dict[str, str]:
+    """{tree name: file} for the trees made by files read with use()."""
+    return dict(_ORIGIN)
+
+
+class Used:
+    """The nodes of a script read with use().
+
+    .main / .nodes  its main tree and its public trees (as in a library: `nodes`, else
+                    `main`, else its last tree)
+    .trees          {name: Tree} of every tree it made;  used["RBD Pack"] is the same
+    .<name>         any other global of the script
+    """
+
+    def __init__(self, path: str, ns: dict, trees: list["Tree"]):
+        self.path = path
+        self.trees = {t.name: t for t in trees}
+        for k, v in ns.items():
+            if not k.startswith("__"):
+                setattr(self, k, v)
+        main = ns.get("main")
+        self.main = main if isinstance(main, Tree) else None
+        pub = ns.get("nodes")
+        if isinstance(pub, Tree):
+            pub = [pub]
+        if not (isinstance(pub, (list, tuple)) and all(isinstance(t, Tree) for t in pub)):
+            pub = [self.main or trees[-1]] if (self.main or trees) else []
+        self.nodes = list(pub)
+
+    def __getitem__(self, name: str) -> "Tree":
+        if name not in self.trees:
+            raise GNScriptError(f"{self.path}: no tree {name!r}; it makes {list(self.trees)}")
+        return self.trees[name]
+
+    def __repr__(self):
+        return f"<Used {self.path}: {list(self.trees)}>"
+
+
+def use(path: str) -> Used:
+    """Run another gnscript script and get its trees, to use them as group nodes:
+
+        pack = gnscript.use("pack.py")          # next to this script ("../lib/pack" works too)
+        geo = g.group(pack.main, geometry=geo)
+
+    The path is relative to the calling script; ".py" may be left out. A script is run once
+    per build, however many scripts use it, and its trees are built with yours.
+    """
+    import inspect
+    import os
+    import runpy
+    import sys
+
+    caller = inspect.currentframe().f_back.f_globals.get("__file__")
+    base = os.path.dirname(os.path.abspath(caller)) if caller else os.getcwd()
+    full = os.path.normpath(os.path.join(base, os.path.expanduser(path)))
+    if not os.path.isfile(full) and os.path.isfile(full + ".py"):
+        full += ".py"
+    if not os.path.isfile(full):
+        raise GNScriptError(f"use({path!r}): no such script: {full}")
+    key = os.path.normcase(full)
+    if key in _USED:
+        if _USED[key] is None:
+            chain = " -> ".join(os.path.basename(p) for p in _USING + [full])
+            raise GNScriptError(f"use({path!r}): scripts use each other ({chain})")
+        return _USED[key]
+    _USED[key] = None
+    _USING.append(full)
+    first = len(_TREES)
+    d = os.path.dirname(full)
+    sys.path.insert(0, d)  # helper modules next to that script, as for the main one
+    try:
+        ns = runpy.run_path(full, run_name="__gnscript_use__")
+    except BaseException:
+        del _USED[key]
+        raise
+    finally:
+        _USING.pop()
+        try:
+            sys.path.remove(d)
+        except ValueError:
+            pass
+    trees = [t for t in _TREES[first:] if _ORIGIN.get(t.name) == full]
+    u = _USED[key] = Used(full, ns, trees)
+    return u
 
 
 # ---------------------------------------------------------------------------
@@ -133,6 +230,18 @@ def _type_of(v) -> str:
     return "UNKNOWN"
 
 
+def _comparable(v) -> bool:
+    """A value == / != on a socket compares in the tree: sockets, numbers, strings, 3-vectors."""
+    return isinstance(v, (Socket, NodeRef, bool, int, float, str)) or (isinstance(v, (tuple, list)) and len(v) == 3)
+
+
+# Compare data types for == / != by the operands' socket types (what Blender 5.2.2 accepts; the schema
+# lists more). BOOLEAN == BOOLEAN is Boolean Math (XNOR / XOR).
+_EQ_TYPES = {"VALUE": "FLOAT", "FLOAT": "FLOAT", "INT": "INT", "BOOLEAN": "BOOLEAN", "VECTOR": "VECTOR",
+             "RGBA": "RGBA", "STRING": "STRING", "OBJECT": "OBJECT", "COLLECTION": "COLLECTION",
+             "MATERIAL": "MATERIAL", "IMAGE": "IMAGE"}
+
+
 class _Arith:
     """Operator overloading shared by Socket and NodeRef."""
 
@@ -175,7 +284,19 @@ class _Arith:
     def __invert__(self):
         return self._tree().node("FunctionNodeBooleanMath", self, operation="NOT")
 
-    __hash__ = object.__hash__  # we don't override ==
+    # == / != build a Compare node too (a socket would otherwise compare as a Python object and give a
+    # constant False / True). None and other objects keep Python's meaning.
+    def __eq__(self, other):
+        return self._bin(other, "EQUAL") if _comparable(other) else NotImplemented
+
+    def __ne__(self, other):
+        return self._bin(other, "NOT_EQUAL") if _comparable(other) else NotImplemented
+
+    def __bool__(self):
+        raise GNScriptError("a socket has no truth value while the script runs (it is a node's output): "
+                            "use g.switch(...) for a choice in the tree, `is None` to test for a socket")
+
+    __hash__ = object.__hash__  # identity: sockets stay usable as dict / set keys
 
 
 class Socket(_Arith):
@@ -362,6 +483,8 @@ class Tree:
         self._gin: ir.Node | None = None
         self._gout: ir.Node | None = None
         _TREES.append(self)
+        if _USING:
+            _ORIGIN[name] = _USING[-1]
 
     @property
     def name(self):
@@ -845,10 +968,39 @@ class Tree:
             self.ir.links.append(ir.Link((s.node_id, s.key), (node_id, key)))
 
     # -- arithmetic -------------------------------------------------------------
+    def _compare_eq(self, a, b, ta, tb, op):
+        """a == b / a != b -> Compare. Mixed numbers compare as FLOAT (with Compare's Epsilon, default
+        0.001); a vector and a number compare element-wise."""
+        ka, kb = _EQ_TYPES.get(ta), _EQ_TYPES.get(tb)
+        lit_a, lit_b = not isinstance(a, (Socket, NodeRef)), not isinstance(b, (Socket, NodeRef))
+        num = {"FLOAT", "INT", "BOOLEAN"}
+        if ka == kb == "BOOLEAN" or (ka == "BOOLEAN" and isinstance(b, bool)) or (kb == "BOOLEAN" and isinstance(a, bool)):
+            return self.node("FunctionNodeBooleanMath", a, b, operation="XNOR" if op == "EQUAL" else "XOR")
+        if ka == kb and ka is not None:
+            dt = ka
+        elif ka in VEC_TYPES and kb in num or kb in VEC_TYPES and ka in num:
+            dt = ka if ka in VEC_TYPES else kb
+            a = [float(a)] * 3 if lit_a and not isinstance(a, (tuple, list)) else a
+            b = [float(b)] * 3 if lit_b and not isinstance(b, (tuple, list)) else b
+        elif ka in num and kb in num:
+            dt = "FLOAT"
+        elif lit_b and ka is not None:      # a literal next to a socket takes the socket's type
+            dt = ka
+        elif lit_a and kb is not None:
+            dt = kb
+        else:
+            raise GNScriptError(f"cannot compare {ta} with {tb} by ==: use g.compare(..., data_type=...)")
+        if dt == "BOOLEAN":
+            dt = "FLOAT"
+        kw = {"mode": "ELEMENT"} if dt in ("VECTOR", "RGBA") else {}
+        return self.node("FunctionNodeCompare", a, b, operation=op, data_type=dt, **kw)
+
     def _binop(self, a, b, op):
         ta, tb = _type_of(a), _type_of(b)
         if op in ("AND", "OR", "XOR"):
             return self.node("FunctionNodeBooleanMath", a, b, operation=op)
+        if op in ("EQUAL", "NOT_EQUAL"):
+            return self._compare_eq(a, b, ta, tb, op)
         if op in ("LESS_THAN", "LESS_EQUAL", "GREATER_THAN", "GREATER_EQUAL"):
             if ta in VEC_TYPES or tb in VEC_TYPES:
                 raise GNScriptError("vector comparison: use g.compare(..., data_type='VECTOR', mode=...)")

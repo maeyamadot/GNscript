@@ -44,7 +44,11 @@ def load_doc(src, result):
         with open(src, encoding="utf-8") as f:
             return ir.Document.from_json(f.read()), None
     gnscript.reset()
-    ns = runpy.run_path(src, run_name="__main__")
+    sys.path.insert(0, os.path.dirname(os.path.abspath(src)))  # helper modules next to the script, as in live
+    try:
+        ns = runpy.run_path(src, run_name="__main__")
+    finally:
+        sys.path.pop(0)
     main = ns.get("main")
     return gnscript.document(), (main.name if isinstance(main, gnscript.Tree) else None)
 

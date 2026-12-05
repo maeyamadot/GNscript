@@ -148,7 +148,55 @@ def build(doc: ir.Document, targets: dict | None = None) -> tuple[dict[str, bpy.
                     issues.append(_issue("warning", f"{t.name}/interface/{it.name}",
                                          f"menu default {menus[it.name]!r}: {e}"))
         init_modifier_values(bt, [(i, d) for i, d in created[t.name] if isinstance(d, str)])
+
+    # 5) group nodes made in 3) got their menu inputs before the menus had items and defaults:
+    #    set unlinked menu inputs again (the IR constant, else the group's default)
+    for t in doc.trees:
+        bt = trees[t.name]
+        for n in t.nodes:
+            bn = bt.nodes.get(n.id)
+            if n.type != "GeometryNodeGroup" or bn is None or bn.node_tree is None:
+                continue
+            defaults = {it.identifier: it.default_value for it in bn.node_tree.interface.items_tree
+                        if it.item_type == "SOCKET" and it.in_out == "INPUT" and it.socket_type == "NodeSocketMenu"}
+            for s in bn.inputs:
+                if s.type != "MENU" or s.is_linked:
+                    continue
+                val = n.inputs.get(s.name, n.inputs.get(s.identifier, defaults.get(s.identifier)))
+                if not val:
+                    continue
+                try:
+                    s.default_value = val
+                except Exception as e:
+                    issues.append(_issue("warning", f"{t.name}/{n.id}.{s.name}", f"menu value {val!r}: {e}"))
+
+    # 6) the same for group nodes of these groups in trees made by hand (e.g. a library node
+    #    placed with the Add menu or by a script): a menu input added to the group, or a node
+    #    made before the menu had items, has no value, and a Menu Switch then outputs nothing.
+    #    Only empty values are set (a chosen item stays).
+    built = {bt for bt in trees.values()}
+    own = {bt.name for bt in built}
+    for ng in bpy.data.node_groups:
+        if ng.name in own:
+            continue
+        for bn in ng.nodes:
+            if bn.bl_idname != "GeometryNodeGroup" or bn.node_tree not in built:
+                continue
+            fix_menu_inputs(bn)
     return trees, issues
+
+
+def fix_menu_inputs(bn):
+    """Give the unlinked, empty menu inputs of group node `bn` its group's defaults."""
+    defaults = {it.identifier: it.default_value for it in bn.node_tree.interface.items_tree
+                if it.item_type == "SOCKET" and it.in_out == "INPUT" and it.socket_type == "NodeSocketMenu"}
+    for s in bn.inputs:
+        if s.type != "MENU" or s.is_linked or s.default_value or not defaults.get(s.identifier):
+            continue
+        try:
+            s.default_value = defaults[s.identifier]
+        except Exception:
+            pass
 
 
 def _build_tree(t: ir.Tree, bt, trees) -> list[dict]:
@@ -234,7 +282,14 @@ def _build_tree(t: ir.Tree, bt, trees) -> list[dict]:
                 issues.append(_issue("warning", where, "constant on a disabled input"))
 
     nodes_ir = {n.id: n for n in t.nodes}
-    for l in t.links:
+    # a new link into a multi-input socket (Join Geometry, ...) goes on top: link each such
+    # socket's inputs last to first, so they end up in the order the script gave them
+    order = {}
+    for i, l in enumerate(t.links):
+        order.setdefault(l.to, []).append(i)
+    rank = {i: (-pos if len(ids) > 1 else 0) for ids in order.values() for pos, i in enumerate(ids)}
+    for _, l in sorted(enumerate(t.links), key=lambda il: (il[0] if rank[il[0]] == 0 else order[il[1].to][0],
+                                                           rank[il[0]])):
         (fn, fk), (tn, tk) = l.from_, l.to
         where = f"{t.name}/link {fn}.{fk} -> {tn}.{tk}"
         a, b = bnodes.get(fn), bnodes.get(tn)

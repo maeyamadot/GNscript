@@ -144,6 +144,9 @@ print("[scene]", ", ".join(f"{k} = {getattr(mod.properties.inputs, ids[k]).value
 
 # --- step & report ----------------------------------------------------------------------
 scene.frame_start, scene.frame_end = 1, max(args.frames, 250)
+# Play Every Frame: when playback drops frames while the simulation computes new ones,
+# the simulation cache is thrown away on the way back to the start frame
+scene.sync_mode = "NONE"
 shots = {int(s) for s in args.shots.split(",") if s}
 scene.render.engine = "BLENDER_EEVEE"
 scene.render.resolution_x, scene.render.resolution_y = 640, 480

@@ -63,11 +63,14 @@ def cmd_compile(a):
         doc = Document.from_json(Path(a.src).read_text(encoding="utf-8"))
     else:
         gnscript.reset()
+        sys.path.insert(0, os.path.dirname(os.path.abspath(a.src)))  # helper modules next to the script, as in live
         try:
             runpy.run_path(a.src, run_name="__main__")
         except gnscript.GNScriptError as e:
             print(f"[error] {e}")
             return 1
+        finally:
+            sys.path.pop(0)
         doc = gnscript.document()
     issues = validate(doc)
     for i in issues:
